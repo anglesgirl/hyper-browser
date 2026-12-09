@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - ao3-reader
+      - test/apk-size-compression
 
 permissions:
   contents: read
