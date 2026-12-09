@@ -659,7 +659,7 @@ class ExtensionRepository(
     suspend fun installBundledAo3Enhancements() {
         val guid = "ao3-enhancements@jsmnbom"
         if (installedState.value.any { it.guid == guid }) return
-        val installedExtension = withContext(Dispatchers.Main.immediate) {
+        withContext(Dispatchers.Main.immediate) {
             val controller = GeckoRuntimeProvider.get(context).webExtensionController
             val result = runCatching {
                 controller.ensureBuiltIn("resource://android/assets/ao3-enhancements/", guid)
@@ -681,11 +681,11 @@ class ExtensionRepository(
         upsertInstalled(
             InstalledExtensionState(
                 guid = guid,
-                name = installedExtension.metaData.name?.takeIf { it.isNotBlank() } ?: "AO3 Enhancements",
-                version = installedExtension.metaData.version.takeIf { it.isNotBlank() } ?: "0.7.0",
-                enabled = installedExtension.metaData.enabled,
+                name = "AO3 Enhancements",
+                version = "0.7.0",
+                enabled = true,
                 source = "Bundled",
-                permissionsSnapshot = installedExtension.extensionPermissionsSnapshot(),
+                permissionsSnapshot = "storage, unlimitedStorage, contextMenus, *://*.archiveofourown.org/*",
                 xpiPath = null,
                 installedAt = System.currentTimeMillis()
             )
