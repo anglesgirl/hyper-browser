@@ -617,7 +617,9 @@ class ExtensionRepository(
      */
     suspend fun installBundledA03Zh() {
         val guid = "ao3-zh@anglesgirl.com"
-        if (installedState.value.any { it.guid == guid }) return
+        // Persistent app state may disagree with Gecko's runtime profile. ensureBuiltIn is
+        // idempotent, so reconcile against Gecko on every startup instead of trusting the cache.
+        val existing = installedState.value.firstOrNull { it.guid == guid }
         val installedExtension = withContext(Dispatchers.Main.immediate) {
             val controller = GeckoRuntimeProvider.get(context).webExtensionController
             val result = runCatching {
@@ -637,19 +639,25 @@ class ExtensionRepository(
             }
             ext
         }
+        val extension = installedExtension as? WebExtension
+            ?: throw IllegalStateException("GeckoView returned an invalid AO3 Translator extension.")
+        val desiredEnabled = existing?.enabled ?: extension.metaData.enabled
+        if (extension.metaData.enabled != desiredEnabled) {
+            invokeWebExtensionMethod(if (desiredEnabled) "enable" else "disable", extension, ENABLE_SOURCE_APP)
+        }
         upsertInstalled(
             InstalledExtensionState(
                 guid = guid,
                 name = "AO3 Translator",
                 version = "1.10.2",
-                enabled = true,
+                enabled = desiredEnabled,
                 source = "Bundled",
                 permissionsSnapshot = "http://*/*, https://*/*",
                 xpiPath = null,
-                installedAt = System.currentTimeMillis()
+                installedAt = existing?.installedAt ?: System.currentTimeMillis()
             )
         )
-        Log.i(TAG, "AO3 Translator installed via ensureBuiltIn")
+        Log.i(TAG, "AO3 Translator reconciled via ensureBuiltIn; enabled=$desiredEnabled")
     }
 
     /**
@@ -658,8 +666,10 @@ class ExtensionRepository(
      */
     suspend fun installBundledAo3Enhancements() {
         val guid = "ao3-enhancements@jsmnbom"
-        if (installedState.value.any { it.guid == guid }) return
-        withContext(Dispatchers.Main.immediate) {
+        // Persistent app state may disagree with Gecko's runtime profile. ensureBuiltIn is
+        // idempotent, so reconcile against Gecko on every startup instead of trusting the cache.
+        val existing = installedState.value.firstOrNull { it.guid == guid }
+        val installedExtension = withContext(Dispatchers.Main.immediate) {
             val controller = GeckoRuntimeProvider.get(context).webExtensionController
             val result = runCatching {
                 controller.ensureBuiltIn("resource://android/assets/ao3-enhancements/", guid)
@@ -678,19 +688,25 @@ class ExtensionRepository(
             }
             ext
         }
+        val extension = installedExtension as? WebExtension
+            ?: throw IllegalStateException("GeckoView returned an invalid AO3 Enhancements extension.")
+        val desiredEnabled = existing?.enabled ?: extension.metaData.enabled
+        if (extension.metaData.enabled != desiredEnabled) {
+            invokeWebExtensionMethod(if (desiredEnabled) "enable" else "disable", extension, ENABLE_SOURCE_APP)
+        }
         upsertInstalled(
             InstalledExtensionState(
                 guid = guid,
                 name = "AO3 Enhancements",
                 version = "0.7.0",
-                enabled = true,
+                enabled = desiredEnabled,
                 source = "Bundled",
                 permissionsSnapshot = "storage, unlimitedStorage, contextMenus, *://*.archiveofourown.org/*",
                 xpiPath = null,
-                installedAt = System.currentTimeMillis()
+                installedAt = existing?.installedAt ?: System.currentTimeMillis()
             )
         )
-        Log.i(TAG, "AO3 Enhancements v0.7.0 installed via ensureBuiltIn")
+        Log.i(TAG, "AO3 Enhancements v0.7.0 reconciled via ensureBuiltIn; enabled=$desiredEnabled")
     }
 
     private fun WebExtension.toInstalledState(

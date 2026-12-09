@@ -150,10 +150,16 @@ class BrowserActivity : ComponentActivity() {
         lifecycleScope.launch {
             val extensions = (application as HyperBrowserApp).extensions
             runCatching { extensions.removeBundledNonAo3Extensions() }
+                .onFailure { error ->
+                    Log.w(BROWSER_ACTIVITY_TAG, "Bundled extension cleanup failed", error)
+                }
             runCatching { extensions.installBundledA03Zh() }
+                .onFailure { error ->
+                    Log.e(BROWSER_ACTIVITY_TAG, "AO3 Translator installation failed", error)
+                }
             runCatching { extensions.installBundledAo3Enhancements() }
                 .onFailure { error ->
-                    android.util.Log.e("BrowserActivity", "AO3 Enhancements installation failed", error)
+                    Log.e(BROWSER_ACTIVITY_TAG, "AO3 Enhancements installation failed", error)
                 }
         }
         val initialIntent = intent.toExternalBrowserIntent()
