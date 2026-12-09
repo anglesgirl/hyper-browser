@@ -1,0 +1,8 @@
+AO3 Enhancements, version 0.7.0
+
+Upstream project: https://github.com/jsmnbom/ao3-enhancements
+Official Firefox Add-ons page: https://addons.mozilla.org/firefox/addon/ao3-enhancements/
+Official XPI: https://addons.mozilla.org/firefox/downloads/file/4861288/ao3_enhancements-0.7.0.xpi
+XPI SHA-256 (verified against Mozilla Add-ons API metadata): a9a00d269151aae00dcdada1a943aa10be6d201c7f6a03b219cbc32e0a950cff
+
+The files in this directory are the contents of the official XPI. They remain separate from the bundled AO3 Translator. See LICENSE for the upstream MIT license.

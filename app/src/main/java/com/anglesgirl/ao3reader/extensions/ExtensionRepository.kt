@@ -652,6 +652,47 @@ class ExtensionRepository(
         Log.i(TAG, "AO3 Translator installed via ensureBuiltIn")
     }
 
+    /**
+     * 安装随包内置的上游 AO3 Enhancements 扩展（MIT，v0.7.0）。
+     * 使用独立 assets 目录和 GeckoView WebExtension 通道，不修改 AO3 Translator 或网络层。
+     */
+    suspend fun installBundledAo3Enhancements() {
+        val guid = "ao3-enhancements@jsmnbom"
+        if (installedState.value.any { it.guid == guid }) return
+        val installedExtension = withContext(Dispatchers.Main.immediate) {
+            val controller = GeckoRuntimeProvider.get(context).webExtensionController
+            val result = runCatching {
+                controller.ensureBuiltIn("resource://android/assets/ao3-enhancements/", guid)
+            }.getOrElse { error ->
+                Log.e(TAG, "AO3 Enhancements ensureBuiltIn threw", error)
+                throw error
+            }
+            val ext = runCatching { withTimeout(30_000) { result.await() } }
+                .getOrElse { error ->
+                    Log.e(TAG, "AO3 Enhancements ensureBuiltIn await failed", error)
+                    throw error
+                }
+            if (ext == null) {
+                Log.e(TAG, "AO3 Enhancements ensureBuiltIn returned null")
+                throw IllegalStateException("ensureBuiltIn returned null for $guid")
+            }
+            ext
+        }
+        upsertInstalled(
+            InstalledExtensionState(
+                guid = guid,
+                name = installedExtension.metaData.name?.takeIf { it.isNotBlank() } ?: "AO3 Enhancements",
+                version = installedExtension.metaData.version.takeIf { it.isNotBlank() } ?: "0.7.0",
+                enabled = installedExtension.metaData.enabled,
+                source = "Bundled",
+                permissionsSnapshot = installedExtension.extensionPermissionsSnapshot(),
+                xpiPath = null,
+                installedAt = System.currentTimeMillis()
+            )
+        )
+        Log.i(TAG, "AO3 Enhancements v0.7.0 installed via ensureBuiltIn")
+    }
+
     private fun WebExtension.toInstalledState(
         existing: InstalledExtensionState?,
         enabledOverride: Boolean? = null

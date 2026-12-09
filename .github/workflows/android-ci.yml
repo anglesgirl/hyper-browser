@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - ao3-reader
+      - test/ao3-enhancements
 
 permissions:
   contents: read

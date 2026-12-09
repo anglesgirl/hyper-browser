@@ -151,6 +151,10 @@ class BrowserActivity : ComponentActivity() {
             val extensions = (application as HyperBrowserApp).extensions
             runCatching { extensions.removeBundledNonAo3Extensions() }
             runCatching { extensions.installBundledA03Zh() }
+            runCatching { extensions.installBundledAo3Enhancements() }
+                .onFailure { error ->
+                    android.util.Log.e("BrowserActivity", "AO3 Enhancements installation failed", error)
+                }
         }
         val initialIntent = intent.toExternalBrowserIntent()
         val initialUrl = if (initialIntent?.download == false && initialIntent.url != null) {
