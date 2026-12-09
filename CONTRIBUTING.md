@@ -1,80 +1,44 @@
 # Contributing
 
-Hyper Browser is an Android app built with Kotlin, Jetpack Compose, GeckoView, and React-based internal pages.
+AO3 Reader is an Android reading app focused on Archive of Our Own (AO3), built with Kotlin, Jetpack Compose, GeckoView, and React-based internal pages.
 
 ## Development Setup
 
-Required tools:
+Install internal-page dependencies with pnpm:
 
-- Windows PowerShell.
-- JDK 17.
-- Android SDK with API 36 installed.
-- Android device or emulator reachable through `adb`.
-- pnpm.
-
-Install internal page dependencies:
-
-```powershell
+```sh
 pnpm --dir internal-pages install --frozen-lockfile
 ```
 
-Build the debug APK:
+For changes to internal pages, run the local TypeScript check and production build:
 
-```powershell
-.\gradlew.bat :app:assembleDebug --console=plain
-```
-
-Install and launch:
-
-```powershell
-.\gradlew.bat :app:installDebug --console=plain
-adb shell monkey -p com.dadigua.hyperbrowser 1
-```
-
-## Quality Checks
-
-Run these before opening a pull request:
-
-```powershell
+```sh
 pnpm --dir internal-pages typecheck
-.\gradlew.bat :app:testDebugUnitTest --console=plain
-.\gradlew.bat :app:assembleDebug --console=plain
+pnpm --dir internal-pages build
 ```
 
-For release-facing changes, also run:
-
-```powershell
-.\gradlew.bat :app:assembleRelease --console=plain
-```
+Android unit tests, lint, and APK builds should run through the repository's GitHub Actions workflow. Push to the `ao3-reader` branch or open a pull request to start CI. CI builds debug APKs only; it does not publish a GitHub Release.
 
 ## Generated Files
 
 Internal page source lives under `internal-pages/`. Build output is copied into `app/src/main/assets/`.
 
-Do not edit generated files under `app/src/main/assets/internal/` by hand. Change the TypeScript, TSX, CSS, or public asset source under `internal-pages/`, then run:
-
-```powershell
-pnpm --dir internal-pages build
-```
+Do not edit generated files under `app/src/main/assets/internal/` by hand. Change the TypeScript, TSX, CSS, or public asset source under `internal-pages/`, then run the internal-page build above. Keep `app/src/main/assets/ao3-zh/` intact: it contains AO3 Translator, including the external-image rewriting feature.
 
 ## Pull Request Guidelines
 
-- Keep changes focused.
+- Keep changes focused on AO3 reading, translation, privacy, or Android behavior.
 - Explain behavior changes and manual test coverage.
 - Include screenshots only when they help review UI changes.
 - Avoid unrelated formatting churn.
-- Do not commit local build output such as `.gradle/`, `.kotlin/`, `.playwright-cli/`, `app/build/`, or `screenshots/`.
+- Do not commit local build output such as `.gradle/`, `.kotlin/`, `app/build/`, or `screenshots/`.
 
-## Browser-Specific Review Checklist
+## AO3 Reader Review Checklist
 
-For browser interaction changes, check:
+For reading-related changes, check:
 
-- Address/search input flow.
-- Back button behavior.
-- Tab tray Card/List modes.
-- `target=_blank` handling.
-- Bookmarks and history pages.
-- Extensions menu expansion and popup behavior.
-- Download list and update download state.
-- `hyper://` internal page routing.
-- WebApp launch and pinned shortcut behavior when relevant.
+- AO3 work search from the home page and address bar.
+- AO3-only external link handling and recent-reading entries.
+- Work and chapter navigation, bookmarks, downloads, and offline reading.
+- AO3 Translator behavior, especially external-image rewriting.
+- Back navigation, tab behavior, and download/update status.

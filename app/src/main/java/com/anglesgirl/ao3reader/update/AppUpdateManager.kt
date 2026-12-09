@@ -493,7 +493,7 @@ class AppUpdateManager(context: Context, private val settingsStore: UpdateSettin
 
     companion object {
         const val UPDATE_INDEX_URL =
-            "https://raw.githubusercontent.com/BigSweetPotatoStudio/hyper-browser/main/update/stable.json"
+            "https://raw.githubusercontent.com/anglesgirl/hyper-browser/main/update/stable.json"
         const val UPDATE_CHANNEL_ID = "app_updates"
         const val UPDATE_NOTIFICATION_ID = 4101
         private const val UPDATE_SOURCE_FOREGROUND = "foreground"

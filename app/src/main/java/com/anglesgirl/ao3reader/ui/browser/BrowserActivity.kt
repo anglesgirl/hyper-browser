@@ -54,7 +54,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.anglesgirl.ao3reader.HyperBrowserApp
 import com.anglesgirl.ao3reader.R
-import com.anglesgirl.ao3reader.analytics.Analytics
 import com.anglesgirl.ao3reader.browser.BrowserDownloadEntry
 import com.anglesgirl.ao3reader.browser.DownloadHandler
 import com.anglesgirl.ao3reader.browser.DownloadStatus
@@ -146,18 +145,12 @@ class BrowserActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Analytics.init(this)
-        Analytics.track("app_open")
         consumeWebNotificationIntent(intent)
         // 首启自动安装随包内置的 AO3 Translator 扩展（标准 WebExtension 通道，可管理可开关）
         lifecycleScope.launch {
-            runCatching { (application as HyperBrowserApp).extensions.installBundledA03Zh() }
-            // movy 防盗链扩展：分片请求注入 movy.sx 来路，网页播放器直连
-            runCatching { (application as HyperBrowserApp).extensions.installBundledMovyAntileech() }
-            // 视频播放器扩展：嗅探视频地址，ArtPlayer 接管播放层
-            runCatching { (application as HyperBrowserApp).extensions.installBundledVideoPlayer() }
-            // uBlock Origin：内置广告屏蔽（国内 AMO 装不上，直接随包内置）
-            runCatching { (application as HyperBrowserApp).extensions.installBundledUBlock() }
+            val extensions = (application as HyperBrowserApp).extensions
+            runCatching { extensions.removeBundledNonAo3Extensions() }
+            runCatching { extensions.installBundledA03Zh() }
         }
         val initialIntent = intent.toExternalBrowserIntent()
         val initialUrl = if (initialIntent?.download == false && initialIntent.url != null) {

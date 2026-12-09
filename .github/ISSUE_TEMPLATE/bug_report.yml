@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible Hyper Browser bug
+description: Report a reproducible AO3 Reader bug
 title: "[Bug]: "
 labels:
   - bug
@@ -14,7 +14,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Hyper Browser version
+      label: AO3 Reader version
       placeholder: "0.1.3"
     validations:
       required: true

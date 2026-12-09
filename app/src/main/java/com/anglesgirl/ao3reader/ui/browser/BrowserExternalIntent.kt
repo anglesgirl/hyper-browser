@@ -1,7 +1,7 @@
 package com.anglesgirl.ao3reader.ui.browser
 
 import android.content.Intent
-import android.webkit.URLUtil
+import java.net.URI
 
 internal data class ExternalBrowserIntent(
     val url: String?,
@@ -11,6 +11,15 @@ internal data class ExternalBrowserIntent(
     val openInNewTab: Boolean = false
 )
 
+internal fun isAo3Url(value: String): Boolean = runCatching {
+    val uri = URI(value)
+    val scheme = uri.scheme?.lowercase()
+    val host = uri.host?.lowercase()?.trimEnd('.')
+    (scheme == "http" || scheme == "https") && host != null &&
+        (host == "archiveofourown.org" || host.endsWith(".archiveofourown.org") ||
+            host == "archiveofourown.gay" || host.endsWith(".archiveofourown.gay"))
+}.getOrDefault(false)
+
 internal fun Intent.toExternalBrowserIntent(): ExternalBrowserIntent? {
     getStringExtra(BrowserActivity.EXTRA_SELECT_TAB_ID)?.takeIf { it.isNotBlank() }?.let {
         return ExternalBrowserIntent(url = null, download = false, selectTabId = it)
@@ -18,7 +27,7 @@ internal fun Intent.toExternalBrowserIntent(): ExternalBrowserIntent? {
     if (getBooleanExtra(BrowserActivity.EXTRA_SHOW_DOWNLOADS, false)) {
         return ExternalBrowserIntent(url = null, download = false, showDownloads = true)
     }
-    getStringExtra(BrowserActivity.EXTRA_URL)?.takeIf { it.isNotBlank() }?.let {
+    getStringExtra(BrowserActivity.EXTRA_URL)?.takeIf(::isAo3Url)?.let {
         return ExternalBrowserIntent(
             url = it,
             download = false,
@@ -26,13 +35,12 @@ internal fun Intent.toExternalBrowserIntent(): ExternalBrowserIntent? {
         )
     }
     if (action == Intent.ACTION_SEND && type?.startsWith("text/") == true) {
-        val text = getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-        extractFirstHttpUrl(text)?.let {
-            return ExternalBrowserIntent(it, download = true)
-        }
+        extractFirstHttpUrl(getStringExtra(Intent.EXTRA_TEXT).orEmpty())
+            ?.takeIf(::isAo3Url)
+            ?.let { return ExternalBrowserIntent(it, download = false) }
     }
     if (action == Intent.ACTION_VIEW) {
-        dataString?.takeIf { URLUtil.isHttpUrl(it) || URLUtil.isHttpsUrl(it) }?.let {
+        dataString?.takeIf(::isAo3Url)?.let {
             return ExternalBrowserIntent(it, download = false)
         }
     }

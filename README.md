@@ -1,41 +1,23 @@
 # AO3 Reader
 
-基于 [hyper-browser](https://github.com/anglesgirl/hyper-browser)（GeckoView 内核）魔改的 AO3（Archive of Our Own）专用安卓阅读客户端。沿用 hyper-browser 的扩展机制与网络栈（支持 DoH/ECH 环境），专注 AO3 阅读体验。
+一个专为 Archive of Our Own（AO3）作品阅读设计的 Android 阅读器，包名为 `com.anglesgirl.ao3reader`。它使用 GeckoView 打开 AO3，保留 AO3 登录会话、作品与章节导航、书签、下载/离线阅读，以及随应用提供的 AO3 Translator。
 
-## 特性
+## 阅读功能
 
-- **内置 AO3 汉化**：随包自动装入 ao3-zh 汉化扩展（源自 [ao3-chinese](https://github.com/V-Lipset/ao3-chinese) 上游），腾讯翻译默认启用，翻译按钮默认勾选
-- **电子书下载管理**：AO3 作品可下载为电子书，支持类型筛选与分享
-- **站外图片代理**：文章中无法直连的远程图片自动走图床代理（默认 `images.weserv.nl`，可在扩展设置中改为自建图床）
-- **AO3 快捷入口**：主页原生图标直达 作品库 / 搜索 / 收藏 / 我的下载
-- **静默统计**：Firebase Analytics（GA4），与 CO3 共用项目 `ao3app-a00a3`，同一份数据；仅三个事件 `app_open` / `ao3_open` / `download_complete`，静默上报、不影响浏览
+- 首页提供 AO3 作品搜索、作品入口、AO3 收藏、本地书签、下载作品和最近阅读。最近阅读列表只显示 AO3 域名记录。
+- 登录 Cookie 与会话由 GeckoView 保存在应用配置中；不会重置现有浏览数据。
+- 内置 AO3 Translator 扩展；内容脚本只注入 AO3 页面，并保留扩展提供的外链图片改写/代理选项。
+- 普通关键词从地址栏提交时搜索 AO3 作品；Android 外部链接入口限定为 `archiveofourown.org` 与 `archiveofourown.gay`。
+- 保留 DoH、HTTPS-Only、隐私保护、书签备份/同步等阅读相关设置。
 
-## 深色模式
+## 已清理的无关功能
 
-未内置。两个现成方案任选：
+已移除 JAV 多站搜索与采集、movy 防盗链、通用视频嗅探/播放器、内置 uBlock Origin、X 站点补丁、通用 WebApp 启动器首页、Firebase Analytics 遥测和 Chrome Companion 扩展打包。
 
-- **AO3 官方 Reversi 皮肤**：登录 AO3 账号 → 我的偏好 → 皮肤 → Reversi（官方出品，覆盖全站）
-- 浏览器扩展：深色需求自行通过扩展实现（扩展安装能力取决于 hyper-browser 内核）
+## 开发与验证
 
-## 安装
+网页内置页位于 `internal-pages/`，Android 应用位于 `app/`。通过 GitHub Actions 执行 Android 单元测试、lint 和 APK 构建；本地可运行 `pnpm --dir internal-pages typecheck` 与 `pnpm --dir internal-pages build`。此分支的 CI 构建只生成调试 APK，不代表正式发布。
 
-- 支持 arm64 设备，APK 为 release-signed 统一签名，可直接覆盖安装旧测试版
-- 首次启动自动装入内置汉化扩展，无需手动配置
+## 第三方组件
 
-## 构建
-
-使用 GitHub Actions（`android-release.yml`），免费无限额度自动编译签名 APK：
-
-```bash
-gh workflow run android-release.yml --repo anglesgirl/hyper-browser --ref ao3-reader -f publish_release=false
-```
-
-## 致谢
-
-- [hyper-browser](https://github.com/anglesgirl/hyper-browser) — 作者 anglesgirl，本项目的内核来源
-- [ao3-chinese](https://github.com/V-Lipset/ao3-chinese) — AO3 汉化脚本上游
-- [Archive of Our Own](https://archiveofourown.org) — OTW 的非营利同人存档平台
-
-## 许可
-
-本项目跟随上游 hyper-browser 许可；ao3-chinese 与 Reversi 皮肤代码版权归各自作者/官方所有（Reversi 官方授权自由复制修改）。
+阅读器使用 Mozilla GeckoView 和 GPL-3.0 授权的 AO3 Translator。依赖说明与许可摘要见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

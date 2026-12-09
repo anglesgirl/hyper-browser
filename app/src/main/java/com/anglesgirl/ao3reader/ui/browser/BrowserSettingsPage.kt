@@ -163,54 +163,6 @@ internal fun SettingsPage(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if ("search" in visibleKeys) {
-                    item {
-                        SettingsSection(
-                            title = stringResource(R.string.settings_search_engine),
-                            value = searchEngineLabel(settings.searchEngineId),
-                            expanded = forceExpanded || searchEngineExpanded,
-                            onToggle = { searchEngineExpanded = !searchEngineExpanded }
-                        ) {
-                            SettingsOption("Google", BrowserSettings.DEFAULT_SEARCH_URL_TEMPLATE, settings.searchEngineId == BrowserSettings.SEARCH_ENGINE_GOOGLE) {
-                                customError = ""
-                                onUpdateSearchEngine(BrowserSettings.SEARCH_ENGINE_GOOGLE, settings.customSearchUrl)
-                            }
-                            SettingsOption("Bing", "https://www.bing.com/search?q=%s", settings.searchEngineId == BrowserSettings.SEARCH_ENGINE_BING) {
-                                customError = ""
-                                onUpdateSearchEngine(BrowserSettings.SEARCH_ENGINE_BING, settings.customSearchUrl)
-                            }
-                            SettingsOption(
-                                stringResource(R.string.settings_custom_search),
-                                stringResource(R.string.settings_custom_search_help),
-                                settings.searchEngineId == BrowserSettings.SEARCH_ENGINE_CUSTOM
-                            ) {
-                                customError = ""
-                                onUpdateSearchEngine(BrowserSettings.SEARCH_ENGINE_CUSTOM, customDraft)
-                            }
-                            OutlinedTextField(
-                                value = customDraft,
-                                onValueChange = {
-                                    customDraft = it
-                                    customError = ""
-                                },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                                label = { Text(stringResource(R.string.settings_custom_search_url)) },
-                                isError = customError.isNotBlank(),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                            )
-                            SettingsInlineMessage(customError, error = true)
-                            SettingsActions {
-                                TextButton(onClick = ::commitCustomSearchUrl) {
-                                    Text(stringResource(R.string.common_action_save))
-                                }
-                            }
-                        }
-                    }
-                }
-
                 if ("toolbar" in visibleKeys) {
                     item {
                         SettingsSection(
@@ -398,12 +350,6 @@ internal fun SettingsPage(
                             expanded = forceExpanded || backgroundExpanded,
                             onToggle = { backgroundExpanded = !backgroundExpanded }
                         ) {
-                            SettingsToggle(
-                                title = stringResource(R.string.settings_background_video),
-                                description = stringResource(R.string.settings_background_video_help),
-                                checked = settings.backgroundVideoEnhancementEnabled,
-                                onCheckedChange = onUpdateBackgroundVideoEnhancement
-                            )
                             SettingsInlineMessage(stringResource(R.string.settings_battery_help))
                             SettingsActions {
                                 TextButton(onClick = onOpenBatteryOptimizationSettings) {
@@ -519,20 +465,6 @@ private fun settingsSections(
     query: String
 ): List<SettingsSectionInfo> {
     val sections = listOf(
-        SettingsSectionInfo(
-            "search",
-            listOf(
-                stringResource(R.string.settings_search_engine),
-                settings.searchEngineName,
-                stringResource(R.string.settings_custom_search),
-                stringResource(R.string.settings_custom_search_help),
-                stringResource(R.string.settings_custom_search_url),
-                "google",
-                "bing",
-                "custom",
-                "search url"
-            )
-        ),
         SettingsSectionInfo(
             "toolbar",
             listOf(

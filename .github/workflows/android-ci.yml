@@ -63,9 +63,6 @@ jobs:
       - name: Check internal page TypeScript
         run: pnpm --dir internal-pages typecheck
 
-      - name: Run JAV search tests
-        run: pnpm --dir internal-pages test:jav-search
-
       - name: Run sync tests
         run: pnpm test:sync
 
@@ -84,29 +81,3 @@ jobs:
           name: AO3Reader-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
-  companion-extension:
-    name: Check companion extension
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: pnpm
-          cache-dependency-path: companion-extension/pnpm-lock.yaml
-
-      - name: Install companion extension dependencies
-        run: pnpm --dir companion-extension install --frozen-lockfile
-
-      - name: Check companion extension TypeScript
-        run: pnpm --dir companion-extension typecheck

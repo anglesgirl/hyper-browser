@@ -560,6 +560,14 @@ class ExtensionRepository(
         )
     }
 
+    suspend fun removeBundledNonAo3Extensions() {
+        val oldBundledGuids = setOf("movy-antileech@local", "video-player@local", "uBlock0@raymondhill.net")
+        installedState.value
+            .filter { it.guid in oldBundledGuids && it.source == "Bundled" }
+            .map { it.guid }
+            .forEach { uninstall(it) }
+    }
+
     suspend fun setEnabled(guid: String, enabled: Boolean) {
         val installed = installedState.value.firstOrNull { it.guid == guid } ?: error("Extension is not installed.")
         val extension = findRuntimeExtension(guid)
@@ -642,131 +650,6 @@ class ExtensionRepository(
             )
         )
         Log.i(TAG, "AO3 Translator installed via ensureBuiltIn")
-    }
-
-    /**
-     * 安装随包内置的 movy 防盗链扩展。
-     * 为 noblekite/stormhive/zenoak 的媒体请求注入 movy.sx 的 Origin 与 Referer，
-     * 绕过分片 CDN 的来路校验，让网页播放器直连源站（零服务器代理）。
-     * 与 AO3 Translator 同机制：GeckoView ensureBuiltIn 从 assets 加载，幂等。
-     */
-    suspend fun installBundledMovyAntileech() {
-        val guid = "movy-antileech@local"
-        if (installedState.value.any { it.guid == guid }) return
-        val installedExtension = withContext(Dispatchers.Main.immediate) {
-            val controller = GeckoRuntimeProvider.get(context).webExtensionController
-            val result = runCatching {
-                controller.ensureBuiltIn("resource://android/assets/movy-antileech/", guid)
-            }.getOrElse { error ->
-                Log.e(TAG, "movy antileech ensureBuiltIn threw", error)
-                throw error
-            }
-            val ext = runCatching { withTimeout(30_000) { result.await() } }
-                .getOrElse { error ->
-                    Log.e(TAG, "movy antileech ensureBuiltIn await failed", error)
-                    throw error
-                }
-            if (ext == null) {
-                Log.e(TAG, "movy antileech ensureBuiltIn returned null")
-                throw IllegalStateException("ensureBuiltIn returned null for $guid")
-            }
-            ext
-        }
-        upsertInstalled(
-            InstalledExtensionState(
-                guid = guid,
-                name = "movy 防盗链",
-                version = "1.0.0",
-                enabled = true,
-                source = "Bundled",
-                permissionsSnapshot = "webRequest, webRequestBlocking, <all_urls>",
-                xpiPath = null,
-                installedAt = System.currentTimeMillis()
-            )
-        )
-        Log.i(TAG, "movy antileech installed via ensureBuiltIn")
-    }
-
-    /**
-     * 安装随包内置的视频播放器扩展。
-     * 嗅探网页视频流地址（m3u8/mpd/mp4），悬浮按钮一键用 ArtPlayer 接管播放，
-     * 网页端不再负责播放层。需要改 Referer 的站点由各防盗链扩展（如 movy）在
-     * webRequest 层统一处理。
-     * 与 movy 防盗链同机制：GeckoView ensureBuiltIn 从 assets 加载，幂等。
-     */
-    suspend fun installBundledVideoPlayer() {
-        val guid = "video-player@local"
-        if (installedState.value.any { it.guid == guid }) return
-        val installedExtension = withContext(Dispatchers.Main.immediate) {
-            val controller = GeckoRuntimeProvider.get(context).webExtensionController
-            val result = runCatching {
-                controller.ensureBuiltIn("resource://android/assets/video-player/", guid)
-            }.getOrElse { error ->
-                Log.e(TAG, "video player ensureBuiltIn threw", error)
-                throw error
-            }
-            val ext = runCatching { withTimeout(30_000) { result.await() } }
-                .getOrElse { error ->
-                    Log.e(TAG, "video player ensureBuiltIn await failed", error)
-                    throw error
-                }
-            if (ext == null) {
-                Log.e(TAG, "video player ensureBuiltIn returned null")
-                throw IllegalStateException("ensureBuiltIn returned null for $guid")
-            }
-            ext
-        }
-        upsertInstalled(
-            InstalledExtensionState(
-                guid = guid,
-                name = "视频播放器",
-                version = "1.0.0",
-                enabled = true,
-                source = "Bundled",
-                permissionsSnapshot = "webRequest, <all_urls>",
-                xpiPath = null,
-                installedAt = System.currentTimeMillis()
-            )
-        )
-        Log.i(TAG, "video player installed via ensureBuiltIn")
-    }
-
-    suspend fun installBundledUBlock() {
-        val guid = "uBlock0@raymondhill.net"
-        // 每次启动都尝试：GeckoView 的 ensureBuiltIn 对已安装的会直接返回，
-        // 比只查本地状态更可靠（本地状态可能和实际不一致）
-        val installedExtension = withContext(Dispatchers.Main.immediate) {
-            val controller = GeckoRuntimeProvider.get(context).webExtensionController
-            val result = runCatching {
-                controller.ensureBuiltIn("resource://android/assets/ublock-origin/", guid)
-            }.getOrElse { error ->
-                Log.e(TAG, "ublock ensureBuiltIn threw", error)
-                throw error
-            }
-            val ext = runCatching { withTimeout(30_000) { result.await() } }
-                .getOrElse { error ->
-                    Log.e(TAG, "ublock ensureBuiltIn await failed", error)
-                    throw error
-                }
-            if (ext == null) {
-                Log.e(TAG, "ublock ensureBuiltIn returned null")
-                throw IllegalStateException("ensureBuiltIn returned null for $guid")
-            }
-            ext
-        }
-        upsertInstalled(
-            InstalledExtensionState(
-                guid = guid,
-                name = "uBlock Origin",
-                version = "1.75.0",
-                enabled = true,
-                source = "Bundled",
-                permissionsSnapshot = "<all_urls>",
-                xpiPath = null,
-                installedAt = System.currentTimeMillis()
-            )
-        )
-        Log.i(TAG, "ublock origin installed via ensureBuiltIn")
     }
 
     private fun WebExtension.toInstalledState(

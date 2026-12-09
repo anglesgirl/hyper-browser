@@ -1,64 +1,21 @@
-# Privacy Policy
+# 隐私说明
 
-Hyper Browser is an Android browser and WebApp container. This document explains what the app stores locally, what network requests it can make, and what permissions are used.
+AO3 Reader 是一款专用 AO3 阅读器。作品内容、账号登录和收藏均由 AO3 提供；应用通过 GeckoView 直接连接用户打开的 AO3 页面。
 
-## Data Stored On Device
+## 本地数据
 
-Hyper Browser stores browser data in the app-private storage area on the device:
+浏览记录、书签、浏览器设置、下载记录与 AO3 登录 Cookie 保存在 Android 应用私有存储中。应用升级时不会主动清空这些数据。用户主动启用 WebDAV 同步或导出备份时，相关数据会发送到用户配置的服务器或由用户选择的目标位置。
 
-- Browsing history.
-- Bookmarks.
-- Browser settings.
-- Download records.
-- WebApp definitions and shortcut metadata.
-- Installed extension metadata.
-- Cached favicons and WebApp icons.
-- Temporary app-update download state.
+## 网络连接
 
-This data is intended to stay on the device unless the user exports, shares, backs up, or transfers app data through Android or device-management tools.
+应用会连接用户访问的 AO3 页面与相关资源；AO3 Translator 默认启用外链图片改写，并通过 `images.weserv.nl` 图片代理加载相关图片（可在扩展设置中关闭或更换为自建代理）。AO3 Translator 也会按其运行方式访问必要的翻译服务。应用更新检查会访问项目配置的 GitHub 更新索引与 APK 地址。WebDAV 同步仅在用户配置并启用后连接其指定服务器。
 
-## Network Requests
+应用已移除 Firebase Analytics，不包含应用自有遥测、广告或账号服务。
 
-Hyper Browser makes network requests when the user browses websites or uses browser features:
+## 权限
 
-- Website requests made by GeckoView.
-- Favicon and icon downloads for visited pages and installed WebApps.
-- Android AMO requests for extension search and XPI downloads.
-- GitHub release index and APK downloads for in-app updates.
-- Any network requests made by installed WebExtensions or opened websites.
+`INTERNET` 与网络状态权限用于 AO3 页面、翻译资源、更新和用户配置的同步服务；通知与前台服务权限用于下载/更新任务；安装包权限仅在用户确认应用内更新时使用；旧版 Android 的存储权限用于下载兼容。
 
-The project does not currently operate its own analytics, telemetry, advertising, or account server.
+## 第三方内容
 
-## Permissions
-
-The Android app may request or declare these permissions:
-
-- `INTERNET` and `ACCESS_NETWORK_STATE`: open websites and fetch browser resources.
-- `POST_NOTIFICATIONS`: show download, update, and media playback notifications.
-- `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, and `FOREGROUND_SERVICE_MEDIA_PLAYBACK`: keep downloads, updates, and media controls active when needed.
-- `REQUEST_INSTALL_PACKAGES`: install app updates downloaded from GitHub Releases after user confirmation.
-- `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`: open Android battery settings when the user enables background playback-related behavior.
-- `WRITE_EXTERNAL_STORAGE` on Android 9 and below: support older Android download behavior.
-- `INSTALL_SHORTCUT`: request pinned shortcuts for installed WebApps.
-
-## Browser Content And Extensions
-
-Opened websites and installed extensions are separate third-party code and content. They may collect data under their own policies. Extension permissions are handled through GeckoView WebExtension APIs; users should install extensions only from sources they trust.
-
-## Chrome Companion Extension
-
-The Hyper Browser Companion extension stores its settings and synced browser data in Chrome extension local storage. This can include launcher layout, saved WebApp definitions, bookmark records, cached page icons, a generated device identifier, and optional WebDAV connection settings.
-
-When the user opens the extension popup or saves the current page, the extension reads the active tab title, URL, and page icon metadata so the page can be added as a WebApp or bookmark. It can also create and update bookmarks in a user-selected Hyper Browser bookmark folder.
-
-WebDAV sync is optional and uses a server configured by the user. If enabled, the extension sends synced WebApp, bookmark, and launcher JSON files to that WebDAV server and reads them back for merge. WebDAV usernames and passwords are stored locally in Chrome extension storage and are used only for requests to the configured WebDAV server.
-
-The project does not operate an analytics, advertising, telemetry, or account service for the companion extension. Data handled by the extension is not sent to the project maintainers unless the user separately shares it.
-
-## Backups
-
-The app keeps browser profile files in private app storage. Review `app/src/main/res/xml/backup_rules.xml` and `app/src/main/res/xml/data_extraction_rules.xml` before changing backup behavior for a release.
-
-## Contact
-
-For privacy or security concerns, use the repository security reporting path described in `SECURITY.md`.
+AO3 页面与 AO3 Translator 的行为受各自网站及软件政策约束。AO3 Reader 不会绕过 AO3 登录或访问检查。

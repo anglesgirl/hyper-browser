@@ -29,4 +29,14 @@ class BrowserExternalIntentTest {
         assertNull(extractFirstHttpUrl("ftp://example.com https example.com"))
         assertNull(extractFirstHttpUrl(""))
     }
+    @Test
+    fun ao3UrlAllowlistAcceptsOnlyAo3HostsOverHttpOrHttps() {
+        assertEquals(true, isAo3Url("https://archiveofourown.org/works/123"))
+        assertEquals(true, isAo3Url("https://www.archiveofourown.org/works/123"))
+        assertEquals(true, isAo3Url("https://archiveofourown.gay/works/123"))
+        assertEquals(false, isAo3Url("https://example.com/works/123"))
+        assertEquals(false, isAo3Url("https://archiveofourown.org.example.com/works/123"))
+        assertEquals(false, isAo3Url("javascript://archiveofourown.org/works/123"))
+    }
+
 }

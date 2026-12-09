@@ -55,7 +55,7 @@ if (!fs.existsSync(signedApkDir)) {
 
 const abis = ["arm64-v8a", "x86_64"];
 const assets = abis.map((abi) => {
-  const apkName = `HyperBrowser-${abi}-release.apk`;
+  const apkName = `AO3Reader-${abi}-release.apk`;
   const apkPath = path.join(signedApkDir, apkName);
   if (!fs.existsSync(apkPath)) throw new Error(`Missing signed APK for ${abi}: ${apkPath}`);
   const stat = fs.statSync(apkPath);

@@ -10,9 +10,6 @@
 - `shared/sync/src/sync-result.ts`
 - `internal-pages/src/android-sync.ts`
 - `internal-pages/src/background.ts`
-- `companion-extension/src/companion-bookmarks.ts`
-- `companion-extension/src/companion-sync.ts`
-- `companion-extension/src/background.ts`
 - `app/src/main/java/com/dadigua/hyperbrowser/sync/WebDavLocalSyncAdapter.kt`
 
 ## 文件模型
@@ -72,14 +69,14 @@ Android 本地也保留同形态业务文件：
 
 ## Background 统一写入
 
-内置页和扩展侧的业务写入都应通过 background 命令进入统一逻辑：
+内置页的业务写入都应通过 background 命令进入统一逻辑：
 
 ```text
 页面 / popup
   -> window.hyperBrowser 或 browser.runtime.sendMessage(...)
-  -> internal-pages/src/background.ts 或 companion-extension/src/background.ts
+  -> internal-pages/src/background.ts
   -> shared/sync/src/background-adapter.ts
-  -> internal-pages/src/android-sync.ts 或 companion-extension/src/companion-sync.ts
+  -> internal-pages/src/android-sync.ts
   -> shared/sync/src/state-sync.ts
   -> shared/sync/src/op-log.ts
   -> 本地 JSON / WebDAV
@@ -88,10 +85,7 @@ Android 本地也保留同形态业务文件：
 `shared/sync/src/background-adapter.ts` 定义通用命令处理、`BackgroundAdapter` 接口，以及
 `createSyncStateBackgroundAdapter`。Android 侧在 `internal-pages/src/android-sync.ts` 复用同一个适配器构造，
 `internal-pages/src/background.ts` 只接入 `androidSync`；通用的 `bookmarks.*`、`webapps.*` 和
-`launcher.layout.*` 映射都留在 shared。
-companion 侧在 `companion-extension/src/companion-sync.ts` 复用同一个适配器构造，只覆盖 Chrome/Firefox
-书签文件夹投影这类浏览器专用差异。具体书签文件夹读写放在
-`companion-extension/src/companion-bookmarks.ts`，不放进 `shared/sync`。
+`launcher.layout.*` 映射都留在 shared。当前阅读器界面只向用户呈现 AO3 阅读相关入口。
 
 统一命令包括：
 
@@ -139,7 +133,7 @@ Kotlin 侧由 `WebDavLocalSyncAdapter` 映射到本地文件：
 - `checkRemoteChanges()` 用于周期性远端检查。
 - 同一时间只跑一个 sync，运行中有新请求会排队。
 
-Android 内置 background 对 `bookmarks.*`、`webapps.*`、`launcher.layout.*` mutation 调度同步。桌面 companion extension 对 WebApp 和 launcher mutation 调度同步，并监听 Chrome bookmarks 变化生成本地书签快照。
+Android 内置 background 对 `bookmarks.*`、`webapps.*`、`launcher.layout.*` mutation 调度同步。
 
 ## 图标与本地缓存
 

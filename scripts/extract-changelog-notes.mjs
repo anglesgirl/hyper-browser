@@ -66,14 +66,14 @@ const updateNotes = section
   .join("\n")
   .trim();
 
-const releaseNotes = `## Hyper Browser ${versionName}
+const releaseNotes = `## AO3 Reader ${versionName}
 
 ${markdownNotes}
 
 ### APK Selection
 
-- \`HyperBrowser-arm64-v8a-release.apk\`: most modern Android phones.
-- \`HyperBrowser-x86_64-release.apk\`: some emulators and x86 Android devices.
+- \`AO3Reader-arm64-v8a-release.apk\`: most modern Android phones.
+- \`AO3Reader-x86_64-release.apk\`: some emulators and x86 Android devices.
 
 ### Note
 

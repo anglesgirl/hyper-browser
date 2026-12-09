@@ -146,53 +146,17 @@ internal fun BrowserMenuPanel(
             )
         }
         MenuGroupBox {
-            ExtensionsMenuRow(
-                enabledCount = enabledExtensions.size,
-                installedCount = installedExtensionCount,
-                expanded = extensionsExpanded,
-                onClick = { onExtensionsExpandedChange(!extensionsExpanded) }
-            )
-            if (extensionsExpanded) {
-                if (enabledExtensions.isEmpty()) {
-                    BrowserMenuRow(
-                        label = stringResource(R.string.menu_discover_more_extensions),
-                        leadingIconVector = Icons.Outlined.Add,
-                        description = stringResource(R.string.menu_search_android_addons),
-                        indent = 28.dp,
-                        onClick = onShowExtensions
-                    )
-                    if (shouldShowManageExtensionsEmptyState(enabledExtensions.size, installedExtensionCount)) {
-                        BrowserMenuRow(
-                            label = stringResource(R.string.menu_manage_extensions),
-                            leadingIconVector = Icons.Outlined.Tune,
-                            description = stringResource(R.string.menu_installed_count, installedExtensionCount),
-                            indent = 28.dp,
-                            onClick = onShowExtensions
-                        )
-                    }
-                } else {
-                    enabledExtensions.forEach { extension ->
-                        val action = extensionActions[extension.guid]
-                        BrowserMenuRow(
-                            label = action?.title ?: extension.name,
-                            leadingIcon = action?.icon,
-                            leadingIconVector = Icons.Outlined.Extension,
-                            description = action?.badgeText?.takeIf { it.isNotBlank() }
-                                ?: extension.version,
-                            trailing = if (action?.enabled == false) stringResource(R.string.extensions_status_disabled) else stringResource(R.string.menu_extension_settings),
-                            indent = 28.dp,
-                            onClick = { onExtensionClick(extension) },
-                            onTrailingClick = onShowExtensions
-                        )
-                    }
-                    BrowserMenuRow(
-                        label = stringResource(R.string.menu_manage_extensions),
-                        leadingIconVector = Icons.Outlined.Tune,
-                        description = stringResource(R.string.menu_installed_count, installedExtensionCount),
-                        indent = 28.dp,
-                        onClick = onShowExtensions
-                    )
-                }
+            enabledExtensions.firstOrNull { it.guid == "ao3-zh@anglesgirl.com" }?.let { extension ->
+                val action = extensionActions[extension.guid]
+                BrowserMenuRow(
+                    label = action?.title ?: "AO3 Translator",
+                    leadingIcon = action?.icon,
+                    leadingIconVector = Icons.Outlined.Extension,
+                    description = action?.badgeText?.takeIf { it.isNotBlank() } ?: extension.version,
+                    trailing = if (action?.enabled == false) stringResource(R.string.extensions_status_disabled) else stringResource(R.string.menu_extension_settings),
+                    indent = 28.dp,
+                    onClick = { onExtensionClick(extension) }
+                )
             }
         }
         MenuGroupBox {

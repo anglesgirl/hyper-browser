@@ -901,8 +901,7 @@ class GeckoSessionController(
                 currentRawUrl = rawUrl
                 if (rawUrl.contains("archiveofourown.org")) {
                     runCatching {
-                        com.anglesgirl.ao3reader.analytics.Analytics.track("ao3_open", mapOf("url" to rawUrl.take(200)))
-                    }
+                        }
                 }
                 if (shouldIgnoreInitialAboutBlank(rawUrl, _state.value.url, waitingForInitialLocation)) {
                     return
@@ -1634,10 +1633,7 @@ class GeckoSessionController(
             if (isBrowserLoadableUrl(value)) return value
             if (value.contains(".") && !value.contains(" ")) return "https://$value"
             val encodedQuery = java.net.URLEncoder.encode(value, "UTF-8")
-            val template = searchUrlTemplate
-                ?.takeIf { it.contains("%s") }
-                ?: "https://www.google.com/search?q=%s"
-            return template.replace("%s", encodedQuery)
+            return "https://archiveofourown.org/works/search?work_search%5Bquery%5D=$encodedQuery"
         }
 
         fun securityLevelForUrl(url: String): GeckoPageSecurity =

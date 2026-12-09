@@ -32,7 +32,7 @@ export default defineConfig({
   },
   build: {
     outDir: "../app/src/main/assets",
-    emptyOutDir: true,
+    emptyOutDir: false,
     assetsDir: "internal",
     rollupOptions: {
       input: {

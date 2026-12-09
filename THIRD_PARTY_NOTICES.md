@@ -1,6 +1,6 @@
-# Third-Party Notices
+# AO3 Reader: Third-Party Notices
 
-Hyper Browser is built on open-source Android, browser, and frontend components. This file is a human-readable summary, not a complete legal bill of materials.
+AO3 Reader is built on open-source Android, browser, and frontend components. This file is a human-readable summary, not a complete legal bill of materials.
 
 Review Gradle and pnpm metadata for the exact dependency graph:
 
@@ -11,11 +11,12 @@ Review Gradle and pnpm metadata for the exact dependency graph:
 ## Major Runtime Dependencies
 
 - Mozilla GeckoView: browser engine and WebExtension runtime.
-- Mozilla Readability (Apache-2.0): article extraction for reader mode.
+- Mozilla Readability (Apache-2.0): AO3 reading-mode support.
+- AO3 Translator (V-Lipset/ao3-chinese, GPL-3.0): optional Chinese translation for AO3 works.
 - AndroidX and Jetpack Compose: Android UI and app framework libraries.
 - Kotlin and kotlinx.coroutines: Kotlin runtime and coroutine support.
 - OkHttp: HTTP client used by app services.
-- React, React DOM, TypeScript, Vite, and related tooling: internal page frontend implementation.
+- React, React DOM, TypeScript, Vite, and related tooling: AO3-specific internal home page.
 - JUnit and org.json: unit test and JSON support.
 
 ## Generated Artifacts

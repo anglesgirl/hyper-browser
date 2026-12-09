@@ -1,6 +1,6 @@
 # Release Checklist
 
-This checklist is for publishing installable Hyper Browser APKs through GitHub Releases and the in-app updater.
+This checklist is for publishing installable AO3 Reader APKs through GitHub Releases and the in-app updater.
 
 ## Source Of Truth
 
@@ -127,8 +127,8 @@ git push origin v0.1.5
 The `Android Release APK` workflow runs on `v*` tags. For a tag release it publishes:
 
 ```text
-HyperBrowser-arm64-v8a-release.apk
-HyperBrowser-x86_64-release.apk
+AO3Reader-arm64-v8a-release.apk
+AO3Reader-x86_64-release.apk
 ```
 
 For stable tags such as `v0.1.6`, it then updates `update/stable.json` on `main` with:
@@ -164,11 +164,10 @@ You normally do not need to run these manually. They are kept in the repo so the
 
 Install the matching ABI APK on a device and test:
 
-1. Launch Hyper Browser.
-2. Open `https://example.com`.
-3. Use the address bar search flow.
-4. Open the tab tray and switch Card/List modes.
-5. Open bookmarks, history, settings, and WebApps pages.
-6. Start and complete a normal file download.
-7. If extensions are installed, open the menu, expand Extensions, and open a popup.
-8. Check Settings -> Update against the published `update/stable.json`.
+1. Launch AO3 Reader and open the AO3 home/search page.
+2. Search AO3 works from the homepage and address bar.
+3. Open a work, navigate chapters, and confirm reading history is AO3-only.
+4. Add/remove an AO3 work bookmark and verify the local bookmark list.
+5. Download a work and test offline reading.
+6. Verify AO3 Translator, including external-image rewriting when enabled.
+7. Check Settings -> Update against the AO3 Reader `update/stable.json`.

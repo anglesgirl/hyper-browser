@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest an improvement for Hyper Browser
+description: Suggest an improvement for AO3 Reader
 title: "[Feature]: "
 labels:
   - enhancement
@@ -15,7 +15,7 @@ body:
     id: proposal
     attributes:
       label: Proposal
-      description: What should Hyper Browser do?
+      description: What should AO3 Reader do?
     validations:
       required: true
   - type: dropdown
@@ -23,14 +23,12 @@ body:
     attributes:
       label: Area
       options:
-        - Browser UI
-        - Tabs
-        - WebApps
-        - Extensions
-        - Downloads
+        - AO3 search and navigation
+        - Reading interface
+        - AO3 Translator
+        - Bookmarks and downloads
+        - Network and privacy
         - Updates
-        - Internal pages
-        - Media playback
         - Other
     validations:
       required: true

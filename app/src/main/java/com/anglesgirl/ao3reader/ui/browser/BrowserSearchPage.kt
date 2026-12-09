@@ -97,7 +97,7 @@ internal fun buildBrowserSearchSuggestions(
 
     val seenPageUrls = mutableSetOf<String>()
     val suggestions = mutableListOf<BrowserSearchSuggestion>()
-    bookmarks.forEach { bookmark ->
+    bookmarks.filter { isAo3Url(it.url) }.forEach { bookmark ->
         if (seenPageUrls.add(bookmark.url)) {
             suggestions += BrowserSearchSuggestion(
                 title = bookmark.title,
@@ -107,19 +107,7 @@ internal fun buildBrowserSearchSuggestions(
             )
         }
     }
-    webApps.forEach { webApp ->
-        if (webApp.id.isNotBlank() && webApp.startUrl.isNotBlank()) {
-            seenPageUrls.add(webApp.startUrl)
-            suggestions += BrowserSearchSuggestion(
-                title = webApp.name,
-                url = webApp.startUrl,
-                source = webAppSource,
-                kind = BrowserSearchSuggestionKind.WebApp,
-                appId = webApp.id
-            )
-        }
-    }
-    history.filterNot { GeckoSessionController.isInternalUrl(it.url) }.forEach { entry ->
+    history.filter { !GeckoSessionController.isInternalUrl(it.url) && isAo3Url(it.url) }.forEach { entry ->
         if (seenPageUrls.add(entry.url)) {
             suggestions += BrowserSearchSuggestion(
                 title = entry.title,

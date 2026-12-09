@@ -1,241 +1,118 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  DEFAULT_LAUNCHER_DOCK_ENTRY_IDS,
-  LauncherPage,
-  createLauncherLabels,
-  createLauncherSystemEntries,
-  type LauncherPlatform,
-  type LauncherSystemEntry,
-  type LauncherSystemEntryTheme,
-} from "@hyper-launcher";
-import { createLauncherWebDavSyncLabels, useLauncherWebDavSync, type LauncherWebDavSyncEvent, type LauncherWebDavSyncOptions } from "@hyper-sync/launcher-webdav-sync";
-import { formatSyncResult, isSyncResultLike } from "@hyper-sync/sync-result";
-import type { SyncSettingsDialogValues } from "@hyper-sync/settings-dialog";
 import "../hyper-browser";
-import type { BrowserSettings, WebAppItem, WebDavSyncResult } from "../hyper-browser";
 import "../styles.css";
-import { t } from "../i18n";
-import { createLauncherLayoutStorage, waitForLauncherLayoutSaves } from "../launcher-layout-storage";
-import { isPlainObject, sendBackgroundCommand } from "../background-command";
-import { JavSearchDialog } from "../jav-search-dialog";
 
-const AUTO_SYNC_DEBOUNCE_MS = 1800;
-const ANDROID_SYSTEM_ENTRY_THEME: LauncherSystemEntryTheme = {
-  bookmarks: { color: "#0d7f66" },
-  history: { color: "#f4a900" },
-  extensions: { color: "#d73547" },
-  works: { color: "#d73547" },
-  search: { color: "#0d7f66" },
-  favorites: { color: "#7b4fd8" },
-  downloads: { color: "#f4a900" },
+type RecentWork = {
+  title?: string;
+  url: string;
+  visitedAt?: string;
 };
 
-function HomePage() {
-  const storage = useMemo(() => createLauncherLayoutStorage(), []);
-  const translate = useCallback((key: string, values?: Record<string, unknown>) =>
-    t(key as Parameters<typeof t>[0], (values || {}) as Record<string, string | number>),
-  []);
-  const [javSearchOpen, setJavSearchOpen] = useState(() => isJavSearchLocation(window.location.hash));
-
-  useEffect(() => {
-    const onHashChange = () => setJavSearchOpen(isJavSearchLocation(window.location.hash));
-    window.addEventListener("hashchange", onHashChange);
-    return () => window.removeEventListener("hashchange", onHashChange);
-  }, []);
-
-  const openJavSearch = useCallback(() => {
-    const url = new URL(window.location.href);
-    url.hash = "jav-search";
-    window.history.replaceState(window.history.state, "", url.toString());
-    setJavSearchOpen(true);
-  }, []);
-
-  const closeJavSearch = useCallback(() => {
-    const url = new URL(window.location.href);
-    url.hash = "";
-    window.history.replaceState(window.history.state, "", url.toString());
-    setJavSearchOpen(false);
-  }, []);
-
-  const webDavLabels = useMemo(() => createLauncherWebDavSyncLabels(translate), [translate]);
-  const launcherLabels = useMemo(() => createLauncherLabels(translate), [translate]);
-
-  const saveSyncSettings = useCallback(async (values: SyncSettingsDialogValues): Promise<BrowserSettings> => {
-    if (!isHttpUrl(values.webDavUrl.trim())) {
-      throw new Error(t("settings.webDavUrlRequired"));
-    }
-    return window.hyperBrowser.updateWebDavSyncSettings({
-      webDavSyncEnabled: values.webDavUrl.trim().length > 0,
-      webDavSyncUrl: values.webDavUrl.trim(),
-      webDavSyncUsername: values.username.trim(),
-      webDavSyncPassword: values.password,
-      webDavSyncDeviceName: "Android",
-    });
-  }, []);
-
-  const subscribeSyncEvents = useCallback((listener: (event: LauncherWebDavSyncEvent<WebDavSyncResult>) => void) => {
-    const onMessage = (message: unknown) => {
-      if (!isPlainObject(message)) return;
-      if (message.type !== "remote.synced" && message.type !== "launcher.changed") return;
-      listener({
-        type: message.type,
-        syncResult: isSyncResultLike(message.syncResult) ? message.syncResult as WebDavSyncResult : null,
-      });
-    };
-    browser?.runtime?.onMessage?.addListener(onMessage);
-    return () => browser?.runtime?.onMessage?.removeListener(onMessage);
-  }, []);
-
-  const webDavOptions = useMemo<LauncherWebDavSyncOptions<BrowserSettings, WebDavSyncResult>>(() => ({
-    labels: webDavLabels,
-    loadSettings: () => window.hyperBrowser.requestSettingsData(),
-    saveSettings: saveSyncSettings,
-    isConfigured: isWebDavConfigured,
-    settingsToDialogValues,
-    normalizeDialogValues,
-    runSync: (options) => sendBackgroundCommand<WebDavSyncResult>(
-      "sync.run",
-      options?.mode ? { mode: options.mode } : undefined,
-    ),
-    scheduleSyncSoon: () => sendBackgroundCommand("sync.soon"),
-    summarizeResult: webDavSyncSummary,
-    resultSettings: (result) => result.settings,
-    subscribeSyncEvents,
-    beforeManualSync: waitForLauncherLayoutSaves,
-    beforeScheduleSync: waitForLauncherLayoutSaves,
-    autoSyncDebounceMs: AUTO_SYNC_DEBOUNCE_MS,
-    showFolderTitle: false,
-  }), [saveSyncSettings, subscribeSyncEvents, webDavLabels]);
-  const webDavSync = useLauncherWebDavSync(webDavOptions);
-
-  const systemEntries = useMemo<LauncherSystemEntry[]>(() => [
-    ...createLauncherSystemEntries(translate, ANDROID_SYSTEM_ENTRY_THEME),
-    {
-      id: "system:jav-search",
-      kind: "system",
-      title: translate("javSearch.homeEntry"),
-      mark: "JAV",
-      color: "#283b63",
-      systemIcon: "search",
-      action: "javSearch",
-    },
-  ], [translate]);
-
-  const platform = useMemo<LauncherPlatform>(() => ({
-    systemEntries,
-    defaultDockEntryIds: DEFAULT_LAUNCHER_DOCK_ENTRY_IDS,
-    loadApps: () => window.hyperBrowser.requestAppsData(),
-    openApp: (app) => {
-      window.hyperBrowser.openApp(app.id);
-    },
-    openStandaloneApp: (app) => {
-      window.hyperBrowser.openStandaloneApp(app.id);
-    },
-    openSystem: (action) => {
-      if (action === "bookmarks") window.hyperBrowser.showBookmarks();
-      if (action === "history") window.hyperBrowser.showHistory();
-      if (action === "extensions") window.hyperBrowser.showExtensions();
-      if (action === "works") window.location.href = "https://archiveofourown.org/works";
-      if (action === "search") window.location.href = "https://archiveofourown.org/search";
-      if (action === "favorites") window.location.href = "https://archiveofourown.org/bookmarks";
-      if (action === "downloads") window.hyperBrowser.showDownloads();
-      if (action === "javSearch") openJavSearch();
-    },
-    deleteApp: async (app) => {
-      const items = await sendBackgroundCommand<WebAppItem[]>("webapps.delete", { id: app.id });
-      return items;
-    },
-    saveApp: async (app, changes) => {
-      const items = await sendBackgroundCommand<WebAppItem[]>("webapps.save", {
-        ...app,
-        ...changes,
-        id: app.id,
-      });
-      return items;
-    },
-    chooseAppIcon: (app) => window.hyperBrowser.chooseAppIcon(app.id),
-    pinApp: (app) => {
-      window.hyperBrowser.pinApp(app.id);
-    },
-    updateAppIcon: async (app, iconDataUrl) => {
-      const items = await sendBackgroundCommand<WebAppItem[]>("webapps.save", {
-        ...app,
-        id: app.id,
-        iconDataUrl,
-        iconSource: iconDataUrl ? "custom" : "site",
-      });
-      return items;
-    },
-  }), [openJavSearch, systemEntries]);
-
-  return (
-    <>
-      <LauncherPage
-        labels={launcherLabels}
-        platform={platform}
-        layoutStorage={storage}
-        refreshToken={webDavSync.refreshToken}
-        previewLayoutMode="compact"
-        onLayoutChanged={webDavSync.onLayoutChanged}
-        topActions={webDavSync.topActions}
-        variant="mobile"
-      />
-      {javSearchOpen && <JavSearchDialog onClose={closeJavSearch} />}
-      {webDavSync.settingsDialog}
-    </>
-  );
-}
-
-function isJavSearchLocation(hash: string): boolean {
-  return hash === "#jav-search" || hash === "#jav-search-results";
-}
-
-function isWebDavConfigured(settings: BrowserSettings): boolean {
-  return settings.webDavSyncUrl.trim().length > 0;
-}
-
-function settingsToDialogValues(settings: BrowserSettings): SyncSettingsDialogValues {
-  return {
-    webDavUrl: settings.webDavSyncUrl,
-    username: settings.webDavSyncUsername,
-    password: settings.webDavSyncPassword,
-    deviceName: settings.webDavSyncDeviceName,
-    deviceId: settings.webDavSyncDeviceId,
-  };
-}
-
-function normalizeDialogValues(values: SyncSettingsDialogValues): SyncSettingsDialogValues {
-  return {
-    ...values,
-    webDavUrl: values.webDavUrl.trim(),
-    username: values.username.trim(),
-    deviceName: "Android",
-  };
-}
-
-function isHttpUrl(value: string) {
+function isAo3Url(value: string): boolean {
   try {
-    const protocol = new URL(value).protocol;
-    return protocol === "https:" || protocol === "http:";
+    const host = new URL(value).hostname.toLowerCase().replace(/\.$/, "");
+    return host === "archiveofourown.org" || host.endsWith(".archiveofourown.org") ||
+      host === "archiveofourown.gay" || host.endsWith(".archiveofourown.gay");
   } catch {
     return false;
   }
 }
 
-function webDavSyncSummary(result: WebDavSyncResult): string {
-  return formatSyncResult(result, {
-    complete: ({ bookmarks, webApps, deleted }) => t("settings.webDavSyncComplete", {
-      bookmarks,
-      webApps,
-      deleted,
-    }),
-    pending: (pending) => t("settings.webDavSyncPending", { pending }),
-  });
+function HomePage() {
+  const [query, setQuery] = useState("");
+  const [recentWorks, setRecentWorks] = useState<RecentWork[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    window.hyperBrowser.requestHomeData()
+      .then((items) => {
+        if (active) setRecentWorks(items.filter((item) => isAo3Url(item.url)).slice(0, 6));
+      })
+      .catch(() => {
+        if (active) setRecentWorks([]);
+      });
+    return () => { active = false; };
+  }, []);
+
+  function searchWorks(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = query.trim();
+    if (!value) return;
+    const params = new URLSearchParams({ "work_search[query]": value });
+    window.location.href = `https://archiveofourown.org/works/search?${params.toString()}`;
+  }
+
+  return (
+    <main className="ao3-page">
+      <header className="ao3-header">
+        <div className="ao3-mark" aria-hidden="true">AO3</div>
+        <div>
+          <p className="ao3-eyebrow">ARCHIVE OF OUR OWN</p>
+          <h1>AO3 阅读器</h1>
+          <p className="ao3-subtitle">为作品阅读、收藏与离线阅读而设计</p>
+        </div>
+      </header>
+
+      <form className="ao3-search" onSubmit={searchWorks}>
+        <label htmlFor="work-search">搜索 AO3 作品</label>
+        <div className="ao3-search-row">
+          <input
+            id="work-search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="输入作品名、作者或关键词"
+            autoComplete="off"
+          />
+          <button type="submit">搜索</button>
+        </div>
+      </form>
+
+      <nav className="ao3-actions" aria-label="AO3 阅读入口">
+        <a href="https://archiveofourown.org/works">浏览作品</a>
+        <a href="https://archiveofourown.org/bookmarks">AO3 收藏</a>
+        <button type="button" onClick={() => window.hyperBrowser.showBookmarks()}>本地书签</button>
+        <button type="button" onClick={() => window.hyperBrowser.showDownloads()}>已下载作品</button>
+      </nav>
+
+      <section className="recent-section" aria-labelledby="recent-title">
+        <div className="section-heading">
+          <div>
+            <p className="ao3-eyebrow">YOUR LIBRARY</p>
+            <h2 id="recent-title">最近阅读</h2>
+          </div>
+          <button type="button" className="text-button" onClick={() => window.hyperBrowser.showHistory()}>
+            阅读记录
+          </button>
+        </div>
+        {recentWorks.length > 0 ? (
+          <div className="recent-list">
+            {recentWorks.map((work) => (
+              <a className="recent-work" href={work.url} key={work.url}>
+                <span className="work-icon" aria-hidden="true">✦</span>
+                <span className="work-copy">
+                  <strong>{work.title?.trim() || "AO3 作品"}</strong>
+                  <span>{work.url.replace(/^https?:\/\/(www\.)?/, "")}</span>
+                </span>
+                <span className="work-arrow" aria-hidden="true">›</span>
+              </a>
+            ))}
+          </div>
+        ) : (
+          <p className="empty-state">你打开过的 AO3 作品会显示在这里。</p>
+        )}
+      </section>
+
+      <footer className="ao3-footer">
+        <span>阅读体验由 AO3 提供内容；账号与收藏仍由 AO3 管理。</span>
+        <a href="https://archiveofourown.org/">打开 Archive of Our Own</a>
+      </footer>
+    </main>
+  );
 }
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <HomePage />
-  </React.StrictMode>
+  </React.StrictMode>,
 );
