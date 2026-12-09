@@ -53,15 +53,15 @@ class GeckoSessionControllerTest {
     @Test
     fun normalizeUrlBuildsDefaultSearchUrlForPlainText() {
         assertEquals(
-            "https://www.google.com/search?q=hello+world",
+            "https://archiveofourown.org/works/search?work_search%5Bquery%5D=hello+world",
             GeckoSessionController.normalizeUrl("hello world")
         )
     }
 
     @Test
-    fun normalizeUrlUsesCustomSearchTemplateWhenValid() {
+    fun normalizeUrlUsesAo3SearchWhenLegacyCustomTemplateIsConfigured() {
         assertEquals(
-            "https://search.example/?q=hello+world",
+            "https://archiveofourown.org/works/search?work_search%5Bquery%5D=hello+world",
             GeckoSessionController.normalizeUrl(
                 input = "hello world",
                 searchUrlTemplate = "https://search.example/?q=%s"
@@ -70,9 +70,9 @@ class GeckoSessionControllerTest {
     }
 
     @Test
-    fun normalizeUrlFallsBackWhenCustomSearchTemplateHasNoPlaceholder() {
+    fun normalizeUrlUsesAo3SearchWhenLegacyCustomTemplateIsInvalid() {
         assertEquals(
-            "https://www.google.com/search?q=hello+world",
+            "https://archiveofourown.org/works/search?work_search%5Bquery%5D=hello+world",
             GeckoSessionController.normalizeUrl(
                 input = "hello world",
                 searchUrlTemplate = "https://search.example/"
