@@ -6,6 +6,11 @@ This project uses GitHub Releases for packaged APKs. The changelog should match 
 
 ## Unreleased
 
+## 2.1.0-beta.4 - 2026-12-10
+
+- Reconcile the bundled AO3 Translator and AO3 Enhancements extensions with GeckoView at startup while preserving their enabled or disabled state.
+- Log bundled-extension installation failures to improve diagnosis.
+
 ## 2.1.0-beta.3 - 2026-10-13
 
 - Dedicated client: default home page switched to the MoonTVPlus deployment (2btv.eu.org), app opens straight into the site.
