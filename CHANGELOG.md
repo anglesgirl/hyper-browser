@@ -6,6 +6,8 @@ This project uses GitHub Releases for packaged APKs. The changelog should match 
 
 ## Unreleased
 
+## 2.1.0-beta.5 - 2026-12-10
+
 - Localized AO3 Enhancements settings, page actions, statistics, and extension name to Simplified Chinese.
 - Renamed the bundled AO3 Translator display name to “AO3 中文翻译”; its main settings and AO3 page controls are Chinese, though some technical labels and exported-document templates remain in English.
 
