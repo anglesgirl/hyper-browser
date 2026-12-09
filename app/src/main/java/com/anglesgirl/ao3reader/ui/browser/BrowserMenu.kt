@@ -149,7 +149,7 @@ internal fun BrowserMenuPanel(
             enabledExtensions.firstOrNull { it.guid == "ao3-zh@anglesgirl.com" }?.let { extension ->
                 val action = extensionActions[extension.guid]
                 BrowserMenuRow(
-                    label = action?.title ?: "AO3 Translator",
+                    label = action?.title ?: "AO3 中文翻译",
                     leadingIcon = action?.icon,
                     leadingIconVector = Icons.Outlined.Extension,
                     description = action?.badgeText?.takeIf { it.isNotBlank() } ?: extension.version,

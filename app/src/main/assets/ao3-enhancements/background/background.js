@@ -15,36 +15,36 @@ function onCreated() {
 }
 if (browser.contextMenus) {
   let sendHideToast = function(tab, action, what, alreadyExisted, wasInverted) {
-    let actionVerb = action === "hide" ? alreadyExisted && !wasInverted ? "unhidden" : "hidden" : alreadyExisted && wasInverted ? "unshown" : "shown";
-    api.toast.sendToTab(tab.id, `The ${what} has been ${actionVerb}.`, { type: "success" });
+    let actionVerb = action === "hide" ? alreadyExisted && !wasInverted ? "\u5DF2\u6062\u590D\u663E\u793A" : "\u5DF2\u9690\u85CF" : alreadyExisted && wasInverted ? "\u5DF2\u53D6\u6D88\u5F3A\u5236\u663E\u793A" : "\u5DF2\u5F3A\u5236\u663E\u793A";
+    api.toast.sendToTab(tab.id, `${what}${actionVerb}\u3002`, { type: "success" });
   };
   browser.contextMenus.removeAll();
   let menus = {
     tag: {
       hide: createLinkMenuItem(
-        "Hide tag.",
+        "\u9690\u85CF\u6807\u7B7E",
         TAG_URL_PATTERNS
       ),
       show: createLinkMenuItem(
-        "Show tag (inverts hide).",
+        "\u663E\u793A\u6807\u7B7E\uFF08\u53CD\u8F6C\u9690\u85CF\u6761\u4EF6\uFF09",
         TAG_URL_PATTERNS
       )
     },
     author: {
       hide: createLinkMenuItem(
-        "Hide author.",
+        "\u9690\u85CF\u4F5C\u8005",
         AUTHOR_URL_PATTERNS
       ),
       show: createLinkMenuItem(
-        "Show author (inverts hide).",
+        "\u663E\u793A\u4F5C\u8005\uFF08\u53CD\u8F6C\u9690\u85CF\u6761\u4EF6\uFF09",
         AUTHOR_URL_PATTERNS
       ),
       hidePseud: createLinkMenuItem(
-        "Hide this author pseud.",
+        "\u9690\u85CF\u6B64\u7B14\u540D",
         AUTHOR_PSEUD_URL_PATTERNS
       ),
       showPseud: createLinkMenuItem(
-        "Show this author pseud (inverts hide).",
+        "\u663E\u793A\u6B64\u7B14\u540D\uFF08\u53CD\u8F6C\u9690\u85CF\u6761\u4EF6\uFF09",
         AUTHOR_PSEUD_URL_PATTERNS
       )
     }
@@ -69,7 +69,7 @@ if (browser.contextMenus) {
       async (filters) => await options.set({
         hideTags: { enabled: !0, filters }
       }),
-      (tag) => `tag "${tag.name}"`
+      (tag) => `\u6807\u7B7E\u201C${tag.name}\u201D`
     ), await onMenuClickForHideWorks(
       menus.author.hide,
       menus.author.show,
@@ -80,7 +80,7 @@ if (browser.contextMenus) {
       async (filters) => await options.set({
         hideAuthors: { enabled: !0, filters }
       }),
-      (author) => `author "${author.userId}"`
+      (author) => `\u4F5C\u8005\u201C${author.userId}\u201D`
     ), await onMenuClickForHideWorks(
       menus.author.hidePseud,
       menus.author.showPseud,
@@ -91,7 +91,7 @@ if (browser.contextMenus) {
       async (filters) => await options.set({
         hideAuthors: { enabled: !0, filters }
       }),
-      (author) => `pseud "${author.pseud}" of author "${author.userId}"`
+      (author) => `\u4F5C\u8005\u201C${author.userId}\u201D\u7684\u7B14\u540D\u201C${author.pseud}\u201D`
     );
   }
   {

@@ -175,19 +175,19 @@ Object.defineProperties(TagType, {
     value(type) {
       switch (type) {
         case "r" /* Rating */:
-          return "Rating";
+          return "\u5206\u7EA7";
         case "w" /* ArchiveWarning */:
-          return "Archive Warning";
+          return "\u6863\u6848\u8B66\u544A";
         case "c" /* Category */:
-          return "Category";
+          return "\u5206\u7C7B";
         case "f" /* Fandom */:
-          return "Fandom";
+          return "\u540C\u4EBA\u5708";
         case "R" /* Relationship */:
-          return "Relationship";
+          return "\u5173\u7CFB";
         case "C" /* Character */:
-          return "Character";
+          return "\u89D2\u8272";
         case "F" /* Freeform */:
-          return "Additional Tags";
+          return "\u9644\u52A0\u6807\u7B7E";
       }
     }
   },

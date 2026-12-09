@@ -648,7 +648,7 @@ class ExtensionRepository(
         upsertInstalled(
             InstalledExtensionState(
                 guid = guid,
-                name = "AO3 Translator",
+                name = "AO3 中文翻译",
                 version = "1.10.2",
                 enabled = desiredEnabled,
                 source = "Bundled",
@@ -697,7 +697,7 @@ class ExtensionRepository(
         upsertInstalled(
             InstalledExtensionState(
                 guid = guid,
-                name = "AO3 Enhancements",
+                name = "AO3 增强功能",
                 version = "0.7.0",
                 enabled = desiredEnabled,
                 source = "Bundled",

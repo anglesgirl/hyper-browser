@@ -6,6 +6,9 @@ This project uses GitHub Releases for packaged APKs. The changelog should match 
 
 ## Unreleased
 
+- Localized AO3 Enhancements settings, page actions, statistics, and extension name to Simplified Chinese.
+- Renamed the bundled AO3 Translator display name to “AO3 中文翻译”; its main settings and AO3 page controls are Chinese, though some technical labels and exported-document templates remain in English.
+
 ## 2.1.0-beta.4 - 2026-12-10
 
 - Reconcile the bundled AO3 Translator and AO3 Enhancements extensions with GeckoView at startup while preserving their enabled or disabled state.

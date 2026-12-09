@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "AO3 Enhancements v0.7.0",
-  "short_name": "AO3 Enhancements",
-  "description": "Various tweaks and enhancements for ArchiveOfOurOwn.org",
+  "name": "AO3 增强功能 v0.7.0",
+  "short_name": "AO3 增强功能",
+  "description": "为 Archive of Our Own（AO3）提供阅读增强功能",
   "author": "Jasmin Bom",
   "icons": {
     "48": "icons/icon.svg",

@@ -4762,13 +4762,13 @@ Object.defineProperties(TagType, {
 		enumerable: !1,
 		value(type) {
 			switch (type) {
-				case "r": return "Rating";
-				case "w": return "Archive Warning";
-				case "c": return "Category";
-				case "f": return "Fandom";
-				case "R": return "Relationship";
-				case "C": return "Character";
-				case "F": return "Additional Tags";
+				case "r": return "分级";
+				case "w": return "档案警告";
+				case "c": return "分类";
+				case "f": return "同人圈";
+				case "R": return "关系";
+				case "C": return "角色";
+				case "F": return "附加标签";
 			}
 		}
 	},
@@ -15448,14 +15448,14 @@ var _hoisted_1$21 = {
 }, OptionsUIFooter_default = defineComponent({
 	__name: "OptionsUIFooter",
 	setup(__props) {
-		return (_ctx, _cache) => withDirectives((openBlock(), createElementBlock("footer", _hoisted_1$21, [..._cache[0] ||= [createBaseVNode("p", null, " Please note that AO3 Enhancements does not currently sync data and options between browsers. This means that you have to configure all devices that you install it on. ", -1), createBaseVNode("p", null, [
-			createTextVNode(" If you find a bug or have a feature request please file an issue at the "),
+		return (_ctx, _cache) => withDirectives((openBlock(), createElementBlock("footer", _hoisted_1$21, [..._cache[0] ||= [createBaseVNode("p", null, " 请注意，AO3 增强功能目前不会在不同浏览器之间同步数据和选项。 因此，您需要在安装此扩展的每台设备上分别进行配置。 ", -1), createBaseVNode("p", null, [
+			createTextVNode(" 如果您发现问题或有功能建议，请前往 "),
 			createBaseVNode("a", {
 				class: "link",
 				href: "https://github.com/jsmnbom/ao3-enhancements",
 				target: "_blank"
-			}, "github repository"),
-			createTextVNode(". Or if you don't have a github account you can message me on twitter: "),
+			}, "GitHub 仓库"),
+			createTextVNode("提交问题反馈。 如果您没有 GitHub 账号，也可以通过 Twitter 给作者发消息："),
 			createBaseVNode("a", {
 				class: "link",
 				href: "https://twitter.com/jsmnbom",
@@ -15583,7 +15583,7 @@ var _hoisted_1$20 = {
 				text: "lg sm:xl md:2xl",
 				lh: "4",
 				font: "serif"
-			}, " AO3 Enhancements Options ", -1)]), createBaseVNode("nav", _hoisted_3$8, [createBaseVNode("div", _hoisted_4$6, [(openBlock(!0), createElementBlock(Fragment$1, null, renderList(unref(nav), (item) => (openBlock(), createElementBlock("a", {
+			}, " AO3 增强功能选项 ", -1)]), createBaseVNode("nav", _hoisted_3$8, [createBaseVNode("div", _hoisted_4$6, [(openBlock(!0), createElementBlock(Fragment$1, null, renderList(unref(nav), (item) => (openBlock(), createElementBlock("a", {
 				key: item.name,
 				href: `#${item.id}`,
 				"data-state": item.active ? "active" : "inactive",
@@ -15605,7 +15605,7 @@ var _hoisted_1$20 = {
 	let target = sfc.__vccOpts || sfc;
 	for (let [key, val] of props) target[key] = val;
 	return target;
-}, OptionsUIHeader_default = _plugin_vue_export_helper_default(OptionsUIHeader_vue_vue_type_script_setup_true_lang_default, [["__scopeId", "data-v-402eae79"]]), _hoisted_1$19 = ["id"], _hoisted_2$11 = {
+}, OptionsUIHeader_default = _plugin_vue_export_helper_default(OptionsUIHeader_vue_vue_type_script_setup_true_lang_default, [["__scopeId", "data-v-f4e6fd7c"]]), _hoisted_1$19 = ["id"], _hoisted_2$11 = {
 	flex: "~ row",
 	"pb-2": "",
 	"pt-3": ""
@@ -15807,7 +15807,7 @@ var OptionLabelId = createContext("OptionLabelId"), OptionRowHideTagsContext = c
 	if (loading) return !1;
 	let toSet = Array.from(changedOptions).map((key) => [key, deepToRaw(allOptions[key])]);
 	logger.log("Saving:", Object.fromEntries(toSet)), changedOptions.clear(), saving = !0, options.set(Object.fromEntries(toSet)).then(() => {
-		toast("Options saved", { type: "success" }), setTimeout(() => saving = !1, 100);
+		toast("选项已保存", { type: "success" }), setTimeout(() => saving = !1, 100);
 	});
 });
 function update(id) {
@@ -15872,7 +15872,7 @@ var OptionTheme_default = defineComponent({
 				default: withCtx(() => [
 					createVNode(unref(Box), {
 						value: "inherit",
-						label: "Use theme from AO3"
+						label: "跟随 AO3 主题"
 					}, {
 						default: withCtx(() => [createVNode(_component_Icon, {
 							"i-ao3e-ao3": "",
@@ -15883,16 +15883,16 @@ var OptionTheme_default = defineComponent({
 					}),
 					createVNode(unref(Box), {
 						value: "light",
-						label: "Always use light theme"
+						label: "始终使用浅色主题"
 					}, {
-						default: withCtx(() => [..._cache[1] ||= [createBaseVNode("span", null, "Light", -1)]]),
+						default: withCtx(() => [..._cache[1] ||= [createBaseVNode("span", null, "浅色", -1)]]),
 						_: 1
 					}),
 					createVNode(unref(Box), {
 						value: "dark",
-						label: "Always use dark theme"
+						label: "始终使用深色主题"
 					}, {
-						default: withCtx(() => [..._cache[2] ||= [createBaseVNode("span", null, "Dark", -1)]]),
+						default: withCtx(() => [..._cache[2] ||= [createBaseVNode("span", null, "深色", -1)]]),
 						_: 1
 					})
 				]),
@@ -16108,14 +16108,14 @@ var OptionDivider_default = _plugin_vue_export_helper_default(_sfc_main$6, [["re
 function _sfc_render$5(_ctx, _cache) {
 	let _component_Icon = resolveComponent("Icon"), _component_OptionRowNumberSlider = OptionRowNumberSlider_default, _component_OptionDivider = OptionDivider_default, _component_OptionTheme = OptionTheme_default, _component_OptionRow = OptionRow_default, _component_OptionCategory = OptionCategory_default;
 	return openBlock(), createBlock(_component_OptionCategory, {
-		title: "About me",
-		subtitle: "Personal preferences"
+		title: "关于我",
+		subtitle: "个人偏好设置"
 	}, {
 		icon: withCtx(() => [createVNode(_component_Icon, { "i-mdi-information": "" })]),
 		default: withCtx(() => [
 			createVNode(_component_OptionRowNumberSlider, {
-				title: "Reading speed",
-				subtitle: "In words per minute. Used to calculate reading times",
+				title: "阅读速度",
+				subtitle: "单位为每分钟阅读字数，用于估算阅读时长",
 				"option-id": "wordsPerMinute",
 				unit: "\xA0WPM",
 				min: 0,
@@ -16124,8 +16124,8 @@ function _sfc_render$5(_ctx, _cache) {
 			}),
 			createVNode(_component_OptionDivider),
 			createVNode(_component_OptionRow, {
-				title: "Preferred theme",
-				subtitle: "Used for AO3 Enhancement pages only; AO3 option is based on your current site skin"
+				title: "首选主题",
+				subtitle: "仅用于 AO3 增强功能选项页；AO3 网页主题沿用您当前设置的站点皮肤"
 			}, {
 				default: withCtx(() => [createVNode(_component_OptionTheme)]),
 				_: 1
@@ -16391,20 +16391,20 @@ var AboutMe_default = _plugin_vue_export_helper_default(_sfc_main$5, [["render",
 			{
 				fileSuffix: "",
 				keyPrefix: "",
-				title: "Export all",
-				subtitle: "Recommended for backup"
+				title: "导出全部",
+				subtitle: "建议用于备份"
 			},
 			{
 				fileSuffix: "_options",
 				keyPrefix: "option.",
-				title: "Export options only",
-				subtitle: "Recommended for sharing with others"
+				title: "仅导出选项",
+				subtitle: "建议用于与他人分享"
 			},
 			{
 				fileSuffix: "_cache",
 				keyPrefix: "cache.",
-				title: "Export cache only",
-				subtitle: "Not generally useful/recommended"
+				title: "仅导出缓存",
+				subtitle: "通常不需要或不建议"
 			}
 		], { open: startImport, onChange: onImportFilesChanged } = useFileDialog({
 			accept: "application/json",
@@ -16414,7 +16414,7 @@ var AboutMe_default = _plugin_vue_export_helper_default(_sfc_main$5, [["render",
 			sizeUsed.value = (new TextEncoder().encode(Object.entries(await browser.storage.local.get()).map(([key, value]) => key + JSON.stringify(value)).join("")).length / 1024).toFixed(2);
 		}), onImportFilesChanged((files) => {
 			if (!files || files.length === 0) {
-				toast("No file selected", { type: "error" });
+				toast("未选择文件", { type: "error" });
 				return;
 			}
 			let file = files[0], reader = new FileReader();
@@ -16423,32 +16423,32 @@ var AboutMe_default = _plugin_vue_export_helper_default(_sfc_main$5, [["render",
 				browser.storage.local.set(obj).then(async () => {
 					await api.runMigrations.sendToBackground();
 				}).catch((e) => {
-					toast("Failed to import data; see console for details", { type: "error" }), console.error(e);
+					toast("导入数据失败；详情请查看控制台", { type: "error" }), console.error(e);
 				});
 			}, reader.readAsText(file);
 		});
 		async function startExport({ keyPrefix, fileSuffix }) {
 			let items = await browser.storage.local.get();
 			keyPrefix && (items = objectMap(items, (k, v) => k.startsWith(keyPrefix) ? [k, v] : void 0));
-			let now = new Date(), name = `AO3-Enhancements${fileSuffix}_${`${now.toISOString().slice(0, 10)}_${now.toISOString().slice(11, 19).replace(/:/g, "-")}`}.json`;
+			let now = new Date(), name = `AO3-增强功能${fileSuffix}_${`${now.toISOString().slice(0, 10)}_${now.toISOString().slice(11, 19).replace(/:/g, "-")}`}.json`;
 			saveAs(new Blob([JSON.stringify(items, null, 2)], { type: "application/json" }), name);
 		}
 		return (_ctx, _cache) => {
 			let _component_Button = Button_default, _component_DropdownMenuTrigger = DropdownMenuTrigger_default, _component_DropdownMenuItem = DropdownMenuItem_default, _component_DropdownMenuContent = DropdownMenuContent_default, _component_DropdownMenu = DropdownMenu_default, _component_OptionRow = OptionRow_default;
 			return openBlock(), createBlock(_component_OptionRow, {
-				title: "Data import/export",
-				subtitle: `Approximately ${unref(sizeUsed)}kB bytes used`
+				title: "数据导入/导出",
+				subtitle: `约占用 ${unref(sizeUsed)} kB`
 			}, {
 				default: withCtx(() => [createBaseVNode("div", _hoisted_1$14, [createVNode(_component_Button, {
 					variant: "outline",
 					onClick: withModifiers(unref(startImport), ["prevent"])
 				}, {
-					default: withCtx(() => [..._cache[0] ||= [createTextVNode(" Import ", -1)]]),
+					default: withCtx(() => [..._cache[0] ||= [createTextVNode(" 导入 ", -1)]]),
 					_: 1
 				}, 8, ["onClick"]), createVNode(_component_DropdownMenu, { modal: !1 }, {
 					default: withCtx(() => [createVNode(_component_DropdownMenuTrigger, null, {
 						default: withCtx(() => [createVNode(_component_Button, { variant: "outline" }, {
-							default: withCtx(() => [..._cache[1] ||= [createTextVNode(" Export ", -1)]]),
+							default: withCtx(() => [..._cache[1] ||= [createTextVNode(" 导出 ", -1)]]),
 							_: 1
 						})]),
 						_: 1
@@ -16475,13 +16475,13 @@ var AboutMe_default = _plugin_vue_export_helper_default(_sfc_main$5, [["render",
 function _sfc_render$4(_ctx, _cache) {
 	let _component_Icon = resolveComponent("Icon"), _component_OptionRowImportExport = OptionRowImportExport_default, _component_OptionSwitch = OptionSwitch_default, _component_OptionRow = OptionRow_default, _component_OptionCategory = OptionCategory_default;
 	return openBlock(), createBlock(_component_OptionCategory, {
-		title: "Advanced",
-		subtitle: "Advanced settings most users don't need"
+		title: "高级选项",
+		subtitle: "大多数用户无需调整的高级设置"
 	}, {
 		icon: withCtx(() => [createVNode(_component_Icon, { "i-mdi-alert-decagram-outline": "" })]),
 		default: withCtx(() => [createVNode(_component_OptionRowImportExport), createVNode(_component_OptionRow, {
-			title: "Debug mode",
-			subtitle: "Enable debug mode to see more information in the web developer console"
+			title: "调试模式",
+			subtitle: "启用后可在浏览器开发者控制台中查看更多信息"
 		}, {
 			default: withCtx(() => [createVNode(_component_OptionSwitch, { "option-id": "verbose" })]),
 			_: 1
@@ -16493,30 +16493,30 @@ var Advanced_default = _plugin_vue_export_helper_default(_sfc_main$4, [["render"
 function _sfc_render$3(_ctx, _cache) {
 	let _component_Icon = resolveComponent("Icon"), _component_OptionSwitch = OptionSwitch_default, _component_OptionRow = OptionRow_default, _component_OptionDivider = OptionDivider_default, _component_OptionCategory = OptionCategory_default;
 	return openBlock(), createBlock(_component_OptionCategory, {
-		title: "Blurb statistics",
-		subtitle: "Add or improve stats for entire works."
+		title: "作品统计",
+		subtitle: "为整篇作品添加或改进统计信息。"
 	}, {
 		icon: withCtx(() => [createVNode(_component_Icon, { "i-mdi-chart-bar": "" })]),
 		default: withCtx(() => [
 			createVNode(_component_OptionRow, {
-				title: "Reading time",
-				subtitle: "Add estimated reading time to work stats"
+				title: "阅读时长",
+				subtitle: "在作品统计中显示预计阅读时长"
 			}, {
 				default: withCtx(() => [createVNode(_component_OptionSwitch, { "option-id": "showTotalTime" })]),
 				_: 1
 			}),
 			createVNode(_component_OptionDivider),
 			createVNode(_component_OptionRow, {
-				title: "Finish reading at",
-				subtitle: "Add estimated finish time to work stats"
+				title: "预计读完时间",
+				subtitle: "在作品统计中显示预计读完时间"
 			}, {
 				default: withCtx(() => [createVNode(_component_OptionSwitch, { "option-id": "showTotalFinish" })]),
 				_: 1
 			}),
 			createVNode(_component_OptionDivider),
 			createVNode(_component_OptionRow, {
-				title: "Kudos/hits ratio",
-				subtitle: "Add ratio of kudos to hits to work stats"
+				title: "赞数/点击数比例",
+				subtitle: "在作品统计中显示赞数与点击数的比例"
 			}, {
 				default: withCtx(() => [createVNode(_component_OptionSwitch, { "option-id": "showKudosHitsRatio" })]),
 				_: 1
@@ -16529,38 +16529,38 @@ var BlurbStats_default = _plugin_vue_export_helper_default(_sfc_main$3, [["rende
 function _sfc_render$2(_ctx, _cache) {
 	let _component_Icon = resolveComponent("Icon"), _component_OptionSwitch = OptionSwitch_default, _component_OptionRow = OptionRow_default, _component_OptionDivider = OptionDivider_default, _component_OptionCategory = OptionCategory_default;
 	return openBlock(), createBlock(_component_OptionCategory, {
-		title: "Chapter statistics",
-		subtitle: "Add statistics to each chapter when reading. Shows a block for each chapter if any are enabled."
+		title: "章节统计",
+		subtitle: "阅读时为各章节添加统计信息。启用任一选项后，每章都会显示一个统计区块。"
 	}, {
 		icon: withCtx(() => [createVNode(_component_Icon, { "i-mdi-file-chart": "" })]),
 		default: withCtx(() => [
 			createVNode(_component_OptionRow, {
-				title: "Word Count",
-				subtitle: "Add word count to chapter stats"
+				title: "字数",
+				subtitle: "在章节统计中显示字数"
 			}, {
 				default: withCtx(() => [createVNode(_component_OptionSwitch, { "option-id": "showChapterWords" })]),
 				_: 1
 			}),
 			createVNode(_component_OptionDivider),
 			createVNode(_component_OptionRow, {
-				title: "Reading time",
-				subtitle: "Add estimated reading time to chapter stats"
+				title: "阅读时长",
+				subtitle: "在章节统计中显示预计阅读时长"
 			}, {
 				default: withCtx(() => [createVNode(_component_OptionSwitch, { "option-id": "showChapterTime" })]),
 				_: 1
 			}),
 			createVNode(_component_OptionDivider),
 			createVNode(_component_OptionRow, {
-				title: "Finish reading at",
-				subtitle: "Add estimated finish time to chapter stats"
+				title: "预计读完时间",
+				subtitle: "在章节统计中显示预计读完时间"
 			}, {
 				default: withCtx(() => [createVNode(_component_OptionSwitch, { "option-id": "showChapterFinish" })]),
 				_: 1
 			}),
 			createVNode(_component_OptionDivider),
 			createVNode(_component_OptionRow, {
-				title: "Updated date",
-				subtitle: "Add last updated date to chapter stats"
+				title: "更新时间",
+				subtitle: "在章节统计中显示最近更新时间"
 			}, {
 				default: withCtx(() => [createVNode(_component_OptionSwitch, { "option-id": "showChapterDate" })]),
 				_: 1
@@ -16703,7 +16703,7 @@ var ChapterStats_default = _plugin_vue_export_helper_default(_sfc_main$2, [["ren
 					}, {
 						default: withCtx(() => [createVNode(_component_Icon, {
 							"i-mdi-close": "",
-							label: "Close"
+							label: "关闭"
 						})]),
 						_: 1
 					})]),
@@ -16910,20 +16910,20 @@ var ChapterStats_default = _plugin_vue_export_helper_default(_sfc_main$2, [["ren
 		let context = OptionRowHideTagsContext.inject(), { filters } = useOption("hideTags"), open = ref(!1), MatcherTypes = [
 			[
 				"exact",
-				"Exact",
-				"Matches if the tag exactly equals the filter. (default)",
+				"完全匹配",
+				"标签与筛选条件完全相同时匹配（默认）",
 				"i-codicon-symbol-string"
 			],
 			[
 				"contains",
-				"Contains",
-				"Matches if the tag contains the filter. Often used for matching one person in a Relationship tag.",
+				"包含",
+				"标签包含筛选条件时匹配，常用于匹配关系标签中的某个人",
 				"i-codicon-whole-word"
 			],
 			[
 				"regex",
-				"Regex",
-				"Uses regular expressions to match the filter to the tag.",
+				"正则表达式",
+				"使用正则表达式匹配标签",
 				"i-codicon-regex"
 			]
 		], Blank = {
@@ -16962,10 +16962,10 @@ var ChapterStats_default = _plugin_vue_export_helper_default(_sfc_main$2, [["ren
 			}, {
 				default: withCtx(() => [createVNode(_component_DialogContent, null, {
 					default: withCtx(() => [createVNode(_component_DialogTitle, null, {
-						default: withCtx(() => [createTextVNode(toDisplayString(unref(creating) ? "Create" : "Edit") + " tag filter ", 1)]),
+						default: withCtx(() => [createTextVNode(toDisplayString(unref(creating) ? "创建" : "编辑") + "标签筛选条件 ", 1)]),
 						_: 1
 					}), createBaseVNode("div", _hoisted_1$9, [
-						createBaseVNode("label", _hoisted_2$6, [_cache[6] ||= createBaseVNode("span", { text: "sm muted-fg" }, "Name filter", -1), createVNode(_component_Input, {
+						createBaseVNode("label", _hoisted_2$6, [_cache[6] ||= createBaseVNode("span", { text: "sm muted-fg" }, "标签名称", -1), createVNode(_component_Input, {
 							modelValue: unref(name),
 							"onUpdate:modelValue": _cache[1] ||= ($event) => isRef(name) ? name.value = $event : null,
 							type: "text",
@@ -17003,7 +17003,7 @@ var ChapterStats_default = _plugin_vue_export_helper_default(_sfc_main$2, [["ren
 							_: 1
 						}, 8, ["modelValue"])]),
 						createBaseVNode("label", _hoisted_4$3, [
-							_cache[11] ||= createBaseVNode("span", { text: "sm muted-fg" }, "Restrict to type", -1),
+							_cache[11] ||= createBaseVNode("span", { text: "sm muted-fg" }, "限制标签类型", -1),
 							createVNode(_component_Select, {
 								modelValue: unref(typeModel),
 								"onUpdate:modelValue": _cache[2] ||= ($event) => isRef(typeModel) ? typeModel.value = $event : null,
@@ -17011,7 +17011,7 @@ var ChapterStats_default = _plugin_vue_export_helper_default(_sfc_main$2, [["ren
 								"w-full": ""
 							}, {
 								default: withCtx(() => [createVNode(_component_SelectItem, { value: null }, {
-									default: withCtx(() => [..._cache[7] ||= [createBaseVNode("span", { text: "muted-fg" }, "Any type (do not restrict)", -1)]]),
+									default: withCtx(() => [..._cache[7] ||= [createBaseVNode("span", { text: "muted-fg" }, "任意类型（不限制）", -1)]]),
 									_: 1
 								}), (openBlock(!0), createElementBlock(Fragment$1, null, renderList(unref(TagType).values(), (t) => (openBlock(), createBlock(_component_SelectItem, {
 									key: t,
@@ -17023,15 +17023,15 @@ var ChapterStats_default = _plugin_vue_export_helper_default(_sfc_main$2, [["ren
 								_: 1
 							}, 8, ["modelValue"]),
 							createBaseVNode("p", _hoisted_5$3, [
-								_cache[9] ||= createTextVNode(" See ", -1),
+								_cache[9] ||= createTextVNode(" 不同标签类型的说明请参阅", -1),
 								createVNode(_component_ArchiveLink, { path: "/faq/tags#tagtypes" }, {
-									default: withCtx(() => [..._cache[8] ||= [createTextVNode("this link", -1)]]),
+									default: withCtx(() => [..._cache[8] ||= [createTextVNode("此链接", -1)]]),
 									_: 1
 								}),
-								_cache[10] ||= createTextVNode(" for explanation of different tag types. It is okay to set as \"Any type\" if you're unsure what type your tag is. ", -1)
+								_cache[10] ||= createTextVNode("。 如果不确定标签类型，选择“任意类型”即可。 ", -1)
 							])
 						]),
-						createBaseVNode("label", _hoisted_6$2, [_cache[12] ||= createBaseVNode("span", null, "Invert filter (will unhide works that match)", -1), withDirectives(createBaseVNode("input", {
+						createBaseVNode("label", _hoisted_6$2, [_cache[12] ||= createBaseVNode("span", null, "反转筛选条件（重新显示符合条件的作品）", -1), withDirectives(createBaseVNode("input", {
 							"onUpdate:modelValue": _cache[3] ||= ($event) => isRef(invert) ? invert.value = $event : null,
 							type: "checkbox"
 						}, null, 512), [[vModelCheckbox, unref(invert)]])]),
@@ -17040,14 +17040,14 @@ var ChapterStats_default = _plugin_vue_export_helper_default(_sfc_main$2, [["ren
 							variant: "outline",
 							onClick: _cache[4] ||= ($event) => open.value = !1
 						}, {
-							default: withCtx(() => [..._cache[13] ||= [createTextVNode(" Cancel ", -1)]]),
+							default: withCtx(() => [..._cache[13] ||= [createTextVNode(" 取消 ", -1)]]),
 							_: 1
 						}), createVNode(_component_Button, {
 							text: "sm",
 							variant: "default",
 							onClick: save
 						}, {
-							default: withCtx(() => [..._cache[14] ||= [createTextVNode(" Save ", -1)]]),
+							default: withCtx(() => [..._cache[14] ||= [createTextVNode(" 保存 ", -1)]]),
 							_: 1
 						})])
 					])]),
@@ -17469,17 +17469,17 @@ var _hoisted_1$8 = {
 				default: withCtx(() => [
 					createVNode(unref(FiltersDataTable).Column, { accessor: "invert" }, {
 						cell: withCtx((cell) => [createBaseVNode("td", _hoisted_6$1, [createVNode(_component_Tooltip, null, {
-							content: withCtx(() => [cell.value ? (openBlock(), createElementBlock("span", _hoisted_8$1, "Always show works with matching tags - even if matched by other filters.")) : (openBlock(), createElementBlock("span", _hoisted_9$1, "Hide works with matching tags."))]),
+							content: withCtx(() => [cell.value ? (openBlock(), createElementBlock("span", _hoisted_8$1, "始终显示带有匹配标签的作品，即使其他筛选条件也匹配。")) : (openBlock(), createElementBlock("span", _hoisted_9$1, "隐藏带有匹配标签的作品。"))]),
 							default: withCtx(() => [createBaseVNode("div", _hoisted_7$1, [cell.value ? (openBlock(), createBlock(_component_Icon, {
 								key: 0,
 								"i-tabler-eye-exclamation": "",
 								op100: "",
-								label: "Show"
+								label: "显示"
 							})) : (openBlock(), createBlock(_component_Icon, {
 								key: 1,
 								"i-tabler-eye-off": "",
 								op40: "",
-								label: "Hide"
+								label: "隐藏"
 							}))])]),
 							_: 2
 						}, 1024)])]),
@@ -17487,30 +17487,30 @@ var _hoisted_1$8 = {
 					}),
 					createVNode(unref(FiltersDataTable).Column, { accessor: "name" }, {
 						cell: withCtx((cell) => [createBaseVNode("th", _hoisted_10$1, [createBaseVNode("div", _hoisted_11$1, [createBaseVNode("pre", _hoisted_12$1, toDisplayString(cell.value), 1), createVNode(_component_Tooltip, null, {
-							content: withCtx(() => [cell.row.data.matcher === "exact" ? (openBlock(), createElementBlock("span", _hoisted_14$1, "Matches if the tag exactly equals the filter. (default)")) : cell.row.data.matcher === "contains" ? (openBlock(), createElementBlock("span", _hoisted_15$1, "Matches if the tag contains the filter. Often used for matching one person in a Relationship tag.")) : cell.row.data.matcher === "regex" ? (openBlock(), createElementBlock("span", _hoisted_16$1, "Uses regular expressions to match the filter to the tag.")) : createCommentVNode("", !0)]),
+							content: withCtx(() => [cell.row.data.matcher === "exact" ? (openBlock(), createElementBlock("span", _hoisted_14$1, "标签与筛选条件完全相同时匹配（默认）")) : cell.row.data.matcher === "contains" ? (openBlock(), createElementBlock("span", _hoisted_15$1, "标签包含筛选条件时匹配，常用于匹配关系标签中的某个人。")) : cell.row.data.matcher === "regex" ? (openBlock(), createElementBlock("span", _hoisted_16$1, "使用正则表达式匹配标签。")) : createCommentVNode("", !0)]),
 							default: withCtx(() => [createBaseVNode("div", _hoisted_13$1, [cell.row.data.matcher === "exact" ? (openBlock(), createBlock(_component_Icon, {
 								key: 0,
 								"i-codicon-symbol-string": "",
-								label: "Exact"
+								label: "完全匹配"
 							})) : cell.row.data.matcher === "contains" ? (openBlock(), createBlock(_component_Icon, {
 								key: 1,
 								"i-codicon-whole-word": "",
-								label: "Contains"
+								label: "包含"
 							})) : cell.row.data.matcher === "regex" ? (openBlock(), createBlock(_component_Icon, {
 								key: 2,
 								"i-codicon-regex": "",
-								label: "Regex"
+								label: "正则表达式"
 							})) : createCommentVNode("", !0)])]),
 							_: 2
 						}, 1024)])])]),
-						header: withCtx(() => [..._cache[1] ||= [createBaseVNode("th", { colspan: "2" }, " Tag ", -1)]]),
+						header: withCtx(() => [..._cache[1] ||= [createBaseVNode("th", { colspan: "2" }, " 标签 ", -1)]]),
 						_: 1
 					}),
 					createVNode(unref(FiltersDataTable).Column, {
 						accessor: "type",
-						header: "Type"
+						header: "类型"
 					}, {
-						cell: withCtx((cell) => [createBaseVNode("div", _hoisted_17, [createBaseVNode("span", _hoisted_18, toDisplayString(cell.value ? unref(TagType).toDisplayString(cell.value) : "Any"), 1)])]),
+						cell: withCtx((cell) => [createBaseVNode("div", _hoisted_17, [createBaseVNode("span", _hoisted_18, toDisplayString(cell.value ? unref(TagType).toDisplayString(cell.value) : "不限"), 1)])]),
 						_: 1
 					}),
 					createVNode(unref(FiltersDataTable).Column, { id: "actions" }, {
@@ -17528,7 +17528,7 @@ var _hoisted_1$8 = {
 						}, {
 							default: withCtx(() => [createVNode(_component_Icon, {
 								"i-codicon-edit": "",
-								label: "Edit"
+								label: "编辑"
 							})]),
 							_: 1
 						}, 8, [
@@ -17544,7 +17544,7 @@ var _hoisted_1$8 = {
 							onClick: ($event) => unref(context).remove?.(cell.row.data)
 						}, [createVNode(_component_Icon, {
 							"i-codicon-trash": "",
-							label: "Remove"
+							label: "移除"
 						})], 8, _hoisted_21)])])]),
 						header: withCtx(() => [createBaseVNode("button", {
 							class: "btn",
@@ -17554,7 +17554,7 @@ var _hoisted_1$8 = {
 							onClick: _cache[0] ||= ($event) => unref(context).edit?.()
 						}, [createVNode(_component_Icon, {
 							"i-mdi-plus-box": "",
-							label: "Add new filter"
+							label: "添加筛选条件"
 						})])]),
 						_: 1
 					})
@@ -17575,8 +17575,8 @@ var _hoisted_1$8 = {
 			return openBlock(), createBlock(_component_OptionRowCollapsable, {
 				open: unref(enabled),
 				"onUpdate:open": _cache[0] ||= ($event) => isRef(enabled) ? enabled.value = $event : null,
-				title: "Tags",
-				subtitle: "Hide tags based on the tags of the work"
+				title: "标签",
+				subtitle: "根据作品标签隐藏作品"
 			}, {
 				default: withCtx(() => [
 					createVNode(_component_OptionRowHideTagsTable),
@@ -17588,58 +17588,56 @@ var _hoisted_1$8 = {
 								"mb-2": "",
 								"mt-2": ""
 							}, {
-								default: withCtx(() => [..._cache[1] ||= [createTextVNode(" Open notes/help on tag filtering. ", -1)]]),
+								default: withCtx(() => [..._cache[1] ||= [createTextVNode(" 查看标签筛选说明 ", -1)]]),
 								_: 1
 							})]),
 							_: 1
 						}), createVNode(_component_DialogContent, null, {
 							default: withCtx(() => [createVNode(_component_DialogTitle, null, {
-								default: withCtx(() => [..._cache[2] ||= [createTextVNode(" Tag filtering notes ", -1)]]),
+								default: withCtx(() => [..._cache[2] ||= [createTextVNode(" 标签筛选说明 ", -1)]]),
 								_: 1
 							}), createBaseVNode("div", _hoisted_1$7, [
-								_cache[14] ||= createBaseVNode("h2", { "py-1": "" }, " How to use ", -1),
+								_cache[12] ||= createBaseVNode("h2", { "py-1": "" }, " 使用方法 ", -1),
 								createBaseVNode("p", null, [
-									_cache[3] ||= createTextVNode(" Tag filtering works by hiding works that have tags that match the filters you set. Filtering works by first hiding works marked as ", -1),
+									_cache[3] ||= createTextVNode(" 标签筛选会隐藏带有符合筛选条件标签的作品。 筛选时会先隐藏标记为", -1),
 									createVNode(_component_Icon, {
 										"i-tabler-eye-off": "",
 										op40: "",
-										label: "Hide",
-										title: "Hide"
+										label: "隐藏",
+										title: "隐藏"
 									}),
-									_cache[4] ||= createTextVNode(", then explicitly unhiding marked as ", -1),
+									_cache[4] ||= createTextVNode("， 然后再显示标记为", -1),
 									createVNode(_component_Icon, {
 										"i-tabler-eye-exclamation": "",
 										op100: "",
-										label: "Show",
-										title: "Show"
+										label: "显示",
+										title: "显示"
 									}),
-									_cache[5] ||= createTextVNode(". ", -1)
+									_cache[5] ||= createTextVNode("。 ", -1)
 								]),
-								_cache[15] ||= createBaseVNode("h2", {
+								_cache[13] ||= createBaseVNode("h2", {
 									"mt-6": "",
 									"py-1": ""
-								}, " Limitations ", -1),
+								}, " 限制 ", -1),
 								createBaseVNode("div", _hoisted_2$4, [createBaseVNode("p", null, [
-									_cache[7] ||= createTextVNode(" Note that AO3 enhancements currently has no way to properly resolve ", -1),
+									_cache[7] ||= createTextVNode(" 请注意，AO3 增强功能目前无法正确解析", -1),
 									createVNode(_component_ArchiveLink, { path: "/faq/tags#canonicalhow" }, {
-										default: withCtx(() => [..._cache[6] ||= [createTextVNode("wrangled tags", -1)]]),
+										default: withCtx(() => [..._cache[6] ||= [createTextVNode("经过整理归并的标签", -1)]]),
 										_: 1
 									}),
-									_cache[8] ||= createTextVNode(". You may need to add multiple variants of the \"same\" tag. ", -1)
+									_cache[8] ||= createTextVNode("。 您可能需要为“同一个”标签的不同写法分别添加筛选条件。 ", -1)
 								]), createBaseVNode("p", null, [
-									_cache[9] ||= createTextVNode(" Tags of the type `Warning` and `Additional Tag` will ", -1),
-									_cache[10] ||= createBaseVNode("em", { font: "medium" }, "not", -1),
-									_cache[11] ||= createTextVNode(" work if your AO3 account has ", -1),
+									_cache[9] ||= createTextVNode(" 如果 AO3 账号已启用 ", -1),
 									createVNode(_component_ArchivePreferenceLink, {
 										id: "hide_warnings",
-										label: "Hide warnings"
+										label: "隐藏警告"
 									}),
-									_cache[12] ||= createTextVNode(" and ", -1),
+									_cache[10] ||= createTextVNode(" 和 ", -1),
 									createVNode(_component_ArchivePreferenceLink, {
 										id: "hide_freeform",
-										label: "Hide additional tags"
+										label: "隐藏附加标签"
 									}),
-									_cache[13] ||= createTextVNode(" preferences enabled respectively. ", -1)
+									_cache[11] ||= createTextVNode("偏好设置，相应类型的筛选条件将无法生效。 ", -1)
 								])])
 							])]),
 							_: 1
@@ -17687,10 +17685,10 @@ var _hoisted_1$8 = {
 			}, {
 				default: withCtx(() => [createVNode(_component_DialogContent, null, {
 					default: withCtx(() => [createVNode(_component_DialogTitle, null, {
-						default: withCtx(() => [createTextVNode(toDisplayString(unref(creating) ? "Create" : "Edit") + " author filter ", 1)]),
+						default: withCtx(() => [createTextVNode(toDisplayString(unref(creating) ? "创建" : "编辑") + "作者筛选条件 ", 1)]),
 						_: 1
 					}), createBaseVNode("div", _hoisted_1$6, [
-						createBaseVNode("label", _hoisted_2$3, [_cache[5] ||= createBaseVNode("span", { text: "sm muted-fg" }, "User ID filter", -1), createVNode(_component_Input, {
+						createBaseVNode("label", _hoisted_2$3, [_cache[5] ||= createBaseVNode("span", { text: "sm muted-fg" }, "用户 ID", -1), createVNode(_component_Input, {
 							modelValue: unref(userId),
 							"onUpdate:modelValue": _cache[0] ||= ($event) => isRef(userId) ? userId.value = $event : null,
 							type: "text",
@@ -17702,7 +17700,7 @@ var _hoisted_1$8 = {
 							"pr-15": ""
 						}, null, 8, ["modelValue"])]),
 						createBaseVNode("label", _hoisted_3$1, [
-							_cache[6] ||= createBaseVNode("span", { text: "sm muted-fg" }, "Pseud filter", -1),
+							_cache[6] ||= createBaseVNode("span", { text: "sm muted-fg" }, "笔名", -1),
 							createVNode(_component_Input, {
 								modelValue: unref(pseud),
 								"onUpdate:modelValue": _cache[1] ||= ($event) => isRef(pseud) ? pseud.value = $event : null,
@@ -17717,9 +17715,9 @@ var _hoisted_1$8 = {
 							_cache[7] ||= createBaseVNode("p", {
 								text: "xs muted-fg",
 								"pl-1": ""
-							}, " An author filter will by default match all that author's pseudonyms. If you want to restrict the filter to only match works by the author under a specific pseudonym, enter the pseudonym here. ", -1)
+							}, " 作者筛选条件默认匹配该作者的所有笔名。如果只想匹配作者使用特定笔名创作的作品，请在此输入该笔名。 ", -1)
 						]),
-						createBaseVNode("label", _hoisted_4$1, [_cache[8] ||= createBaseVNode("span", null, "Invert filter (will unhide works that match)", -1), withDirectives(createBaseVNode("input", {
+						createBaseVNode("label", _hoisted_4$1, [_cache[8] ||= createBaseVNode("span", null, "反转筛选条件（重新显示符合条件的作品）", -1), withDirectives(createBaseVNode("input", {
 							"onUpdate:modelValue": _cache[2] ||= ($event) => isRef(invert) ? invert.value = $event : null,
 							type: "checkbox"
 						}, null, 512), [[vModelCheckbox, unref(invert)]])]),
@@ -17728,14 +17726,14 @@ var _hoisted_1$8 = {
 							variant: "outline",
 							onClick: _cache[3] ||= ($event) => open.value = !1
 						}, {
-							default: withCtx(() => [..._cache[9] ||= [createTextVNode(" Cancel ", -1)]]),
+							default: withCtx(() => [..._cache[9] ||= [createTextVNode(" 取消 ", -1)]]),
 							_: 1
 						}), createVNode(_component_Button, {
 							text: "sm",
 							variant: "default",
 							onClick: save
 						}, {
-							default: withCtx(() => [..._cache[10] ||= [createTextVNode(" Save ", -1)]]),
+							default: withCtx(() => [..._cache[10] ||= [createTextVNode(" 保存 ", -1)]]),
 							_: 1
 						})])
 					])]),
@@ -17816,17 +17814,17 @@ var _hoisted_1$8 = {
 				default: withCtx(() => [
 					createVNode(unref(FiltersDataTable).Column, { accessor: "invert" }, {
 						cell: withCtx((cell) => [createBaseVNode("th", _hoisted_6, [createVNode(_component_Tooltip, null, {
-							content: withCtx(() => [cell.value ? (openBlock(), createElementBlock("span", _hoisted_8, "Always show works with matching authors - even if matched by other filters.")) : (openBlock(), createElementBlock("span", _hoisted_9, "Hide works with matching authors."))]),
+							content: withCtx(() => [cell.value ? (openBlock(), createElementBlock("span", _hoisted_8, "始终显示符合作者条件的作品，即使其他筛选条件也匹配。")) : (openBlock(), createElementBlock("span", _hoisted_9, "隐藏符合作者条件的作品。"))]),
 							default: withCtx(() => [createBaseVNode("div", _hoisted_7, [cell.value ? (openBlock(), createBlock(_component_Icon, {
 								key: 0,
 								"i-tabler-eye-exclamation": "",
 								op100: "",
-								label: "Show"
+								label: "显示"
 							})) : (openBlock(), createBlock(_component_Icon, {
 								key: 1,
 								"i-tabler-eye-off": "",
 								op40: "",
-								label: "Hide"
+								label: "隐藏"
 							}))])]),
 							_: 2
 						}, 1024)])]),
@@ -17834,12 +17832,12 @@ var _hoisted_1$8 = {
 					}),
 					createVNode(unref(FiltersDataTable).Column, { accessor: "userId" }, {
 						cell: withCtx((cell) => [createBaseVNode("th", _hoisted_10, [createBaseVNode("div", _hoisted_11, [createBaseVNode("pre", _hoisted_12, toDisplayString(cell.value), 1)])])]),
-						header: withCtx(() => [..._cache[1] ||= [createBaseVNode("th", { colspan: "2" }, " User ID ", -1)]]),
+						header: withCtx(() => [..._cache[1] ||= [createBaseVNode("th", { colspan: "2" }, " 用户 ID ", -1)]]),
 						_: 1
 					}),
 					createVNode(unref(FiltersDataTable).Column, {
 						accessor: "pseud",
-						header: "Pseud"
+						header: "笔名"
 					}, {
 						cell: withCtx((cell) => [createBaseVNode("div", _hoisted_13, [createBaseVNode("pre", null, toDisplayString(cell.value), 1)])]),
 						_: 1
@@ -17859,7 +17857,7 @@ var _hoisted_1$8 = {
 						}, {
 							default: withCtx(() => [createVNode(_component_Icon, {
 								"i-codicon-edit": "",
-								label: "Edit"
+								label: "编辑"
 							})]),
 							_: 1
 						}, 8, [
@@ -17875,7 +17873,7 @@ var _hoisted_1$8 = {
 							onClick: ($event) => unref(context).remove?.(cell.row.data)
 						}, [createVNode(_component_Icon, {
 							"i-codicon-trash": "",
-							label: "Remove"
+							label: "移除"
 						})], 8, _hoisted_16)])])]),
 						header: withCtx(() => [createBaseVNode("button", {
 							class: "btn",
@@ -17885,7 +17883,7 @@ var _hoisted_1$8 = {
 							onClick: _cache[0] ||= ($event) => unref(context).edit?.()
 						}, [createVNode(_component_Icon, {
 							"i-mdi-plus-box": "",
-							label: "Add new filter"
+							label: "添加筛选条件"
 						})])]),
 						_: 1
 					})
@@ -17903,8 +17901,8 @@ var _hoisted_1$8 = {
 			return openBlock(), createBlock(_component_OptionRowCollapsable, {
 				open: unref(enabled),
 				"onUpdate:open": _cache[0] ||= ($event) => isRef(enabled) ? enabled.value = $event : null,
-				title: "Author",
-				subtitle: "Hide works written by certain authors/pseudonyms"
+				title: "作者",
+				subtitle: "隐藏指定作者/笔名创作的作品"
 			}, {
 				default: withCtx(() => [createVNode(_component_OptionRowHideAuthorsTable), createVNode(_component_OptionRowHideAuthorsEditDialog)]),
 				_: 1
@@ -17943,7 +17941,7 @@ var _hoisted_1$8 = {
 						"min-h-8": "",
 						"px-2": "",
 						"py-2": ""
-					}, [createTextVNode(toDisplayString(unref(show).map(({ label }) => label).join(", ") || "Select languages...") + " ", 1), open.value ? (openBlock(), createBlock(_component_Icon, {
+					}, [createTextVNode(toDisplayString(unref(show).map(({ label }) => label).join(", ") || "选择语言…") + " ", 1), open.value ? (openBlock(), createBlock(_component_Icon, {
 						key: 0,
 						"i-mdi-chevron-up": ""
 					})) : (openBlock(), createBlock(_component_Icon, {
@@ -17978,6 +17976,8 @@ var _hoisted_1$8 = {
 							}), createVNode(_component_RekaComboboxInput, {
 								modelValue: query.value,
 								"onUpdate:modelValue": _cache[0] ||= ($event) => query.value = $event,
+								placeholder: "搜索语言…",
+								"aria-label": "搜索语言",
 								"auto-focus": "",
 								flex: "~",
 								"h-8": "",
@@ -17997,7 +17997,7 @@ var _hoisted_1$8 = {
 									"text-center": "",
 									"text-sm": ""
 								}, {
-									default: withCtx(() => [..._cache[3] ||= [createTextVNode(" No results found ", -1)]]),
+									default: withCtx(() => [..._cache[3] ||= [createTextVNode(" 没有匹配结果 ", -1)]]),
 									_: 1
 								}), createVNode(_component_RekaComboboxGroup, null, {
 									default: withCtx(() => [(openBlock(!0), createElementBlock(Fragment$1, null, renderList(unref(filteredOptions), (option, index) => (openBlock(), createBlock(_component_RekaComboboxItem, {
@@ -18042,13 +18042,13 @@ var _hoisted_1$8 = {
 			return openBlock(), createBlock(_component_OptionRowCollapsable, {
 				open: unref(enabled),
 				"onUpdate:open": _cache[0] ||= ($event) => isRef(enabled) ? enabled.value = $event : null,
-				title: "Language",
-				subtitle: "Hide works based on their language"
+				title: "语言",
+				subtitle: "按语言隐藏作品"
 			}, {
 				default: withCtx(() => [createBaseVNode("label", _hoisted_1$3, [_cache[1] ||= createBaseVNode("span", {
 					font: "leading-none",
 					text: "sm muted-fg"
-				}, "Hide works that written in languages other than", -1), createVNode(_component_OptionLanguage)])]),
+				}, "隐藏以下语言之外的作品：", -1), createVNode(_component_OptionLanguage)])]),
 				_: 1
 			}, 8, ["open"]);
 		};
@@ -18070,13 +18070,13 @@ var _hoisted_1$8 = {
 			return openBlock(), createBlock(_component_OptionRowCollapsable, {
 				open: unref(enabled),
 				"onUpdate:open": _cache[3] ||= ($event) => isRef(enabled) ? enabled.value = $event : null,
-				title: "Crossovers",
-				subtitle: "Hide works with many fandoms (often crossovers or collections)"
+				title: "跨界作品",
+				subtitle: "隐藏包含多个同人圈的作品（通常是跨界作品或合集）"
 			}, {
 				default: withCtx(() => [createBaseVNode("label", _hoisted_1$2, [_cache[4] ||= createBaseVNode("span", {
 					font: "leading-none",
 					text: "sm muted-fg"
-				}, "Hide when work has more than", -1), createBaseVNode("div", _hoisted_2, [
+				}, "当作品包含的同人圈数量超过", -1), createBaseVNode("div", _hoisted_2, [
 					createBaseVNode("button", {
 						class: "btn",
 						text: "5 primary",
@@ -18088,12 +18088,12 @@ var _hoisted_1$8 = {
 						}
 					}, [createVNode(_component_Icon, {
 						"i-mdi-minus": "",
-						label: "Decrease"
+						label: "减少"
 					})]),
 					createVNode(_component_NumberInput, mergeProps({ id: "hideWorks-crossovers" }, _ctx.$attrs, {
 						modelValue: unref(inputValue),
 						"onUpdate:modelValue": _cache[1] ||= ($event) => isRef(inputValue) ? inputValue.value = $event : null,
-						unit: "\xA0fandoms",
+						unit: "\xA0个同人圈",
 						onBlur: unref(update),
 						onKeydown: unref(update)
 					}), null, 16, [
@@ -18112,7 +18112,7 @@ var _hoisted_1$8 = {
 						}
 					}, [createVNode(_component_Icon, {
 						"i-mdi-plus": "",
-						label: "Increase"
+						label: "增加"
 					})])
 				])])]),
 				_: 1
@@ -18147,15 +18147,15 @@ var _hoisted_1$8 = {
 			}, {
 				default: withCtx(() => [createVNode(unref(Box), {
 					value: "true",
-					label: "Show work as collapsed with a reason why it was hidden"
+					label: "折叠作品并显示隐藏原因"
 				}, {
-					default: withCtx(() => [..._cache[1] ||= [createBaseVNode("span", null, "Show reason", -1)]]),
+					default: withCtx(() => [..._cache[1] ||= [createBaseVNode("span", null, "显示原因", -1)]]),
 					_: 1
 				}), createVNode(unref(Box), {
 					value: "false",
-					label: "Fully hide the work from view"
+					label: "完全隐藏作品"
 				}, {
-					default: withCtx(() => [..._cache[2] ||= [createBaseVNode("span", null, "Hide fully", -1)]]),
+					default: withCtx(() => [..._cache[2] ||= [createBaseVNode("span", null, "完全隐藏", -1)]]),
 					_: 1
 				})]),
 				_: 1
@@ -18166,14 +18166,14 @@ var _hoisted_1$8 = {
 function _sfc_render$1(_ctx, _cache) {
 	let _component_Icon = resolveComponent("Icon"), _component_OptionHideReason = OptionHideReason_default, _component_OptionRow = OptionRow_default, _component_OptionDivider = OptionDivider_default, _component_OptionRowHideCrossovers = OptionRowHideCrossovers_default, _component_OptionRowHideLanguages = OptionRowHideLanguages_default, _component_OptionRowHideAuthors = OptionRowHideAuthors_default, _component_OptionRowHideTags = OptionRowHideTags_default, _component_OptionCategory = OptionCategory_default;
 	return openBlock(), createBlock(_component_OptionCategory, {
-		title: "Hide works",
-		subtitle: "Hide works based on criteria."
+		title: "隐藏作品",
+		subtitle: "根据条件隐藏作品。"
 	}, {
 		icon: withCtx(() => [createVNode(_component_Icon, { "i-mdi-eye-off": "" })]),
 		default: withCtx(() => [
 			createVNode(_component_OptionRow, {
-				title: "Collapse/hide matching works",
-				subtitle: "For when you want to hide works but still see why they were hidden and have the option to show them."
+				title: "折叠/隐藏符合条件的作品",
+				subtitle: "隐藏作品的同时仍可查看隐藏原因，并选择重新显示。"
 			}, {
 				default: withCtx(() => [createVNode(_component_OptionHideReason)]),
 				_: 1
@@ -18206,19 +18206,19 @@ var HideWorks_default = _plugin_vue_export_helper_default(_sfc_main$1, [["render
 			}, {
 				default: withCtx(() => [
 					createVNode(_component_SelectItem, { value: null }, {
-						default: withCtx(() => [..._cache[1] ||= [createBaseVNode("span", { text: "muted-fg" }, "Disabled", -1)]]),
+						default: withCtx(() => [..._cache[1] ||= [createBaseVNode("span", { text: "muted-fg" }, "停用", -1)]]),
 						_: 1
 					}),
 					createVNode(_component_SelectItem, { value: "start" }, {
-						default: withCtx(() => [..._cache[2] ||= [createTextVNode(" Left aligned ", -1)]]),
+						default: withCtx(() => [..._cache[2] ||= [createTextVNode(" 左对齐 ", -1)]]),
 						_: 1
 					}),
 					createVNode(_component_SelectItem, { value: "end" }, {
-						default: withCtx(() => [..._cache[3] ||= [createTextVNode(" Right aligned ", -1)]]),
+						default: withCtx(() => [..._cache[3] ||= [createTextVNode(" 右对齐 ", -1)]]),
 						_: 1
 					}),
 					createVNode(_component_SelectItem, { value: "justify" }, {
-						default: withCtx(() => [..._cache[4] ||= [createTextVNode(" Justified ", -1)]]),
+						default: withCtx(() => [..._cache[4] ||= [createTextVNode(" 两端对齐 ", -1)]]),
 						_: 1
 					})
 				]),
@@ -18230,15 +18230,15 @@ var HideWorks_default = _plugin_vue_export_helper_default(_sfc_main$1, [["render
 function _sfc_render(_ctx, _cache) {
 	let _component_Icon = resolveComponent("Icon"), _component_OptionRowNumberSlider = OptionRowNumberSlider_default, _component_OptionDivider = OptionDivider_default, _component_OptionForceAlignment = OptionForceAlignment_default, _component_OptionRow = OptionRow_default, _component_OptionSwitch = OptionSwitch_default, _component_OptionCategory = OptionCategory_default;
 	return openBlock(), createBlock(_component_OptionCategory, {
-		title: "Style tweaks",
-		subtitle: "Make reading easier!",
+		title: "样式调整",
+		subtitle: "让阅读更轻松！",
 		icon: "mdi-format-paint"
 	}, {
 		icon: withCtx(() => [createVNode(_component_Icon, { "i-mdi-palette": "" })]),
 		default: withCtx(() => [
 			createVNode(_component_OptionRowNumberSlider, {
-				title: "Decrease width of work text",
-				subtitle: "Makes reading on wide screens easier; 0 to disable",
+				title: "缩窄作品正文",
+				subtitle: "便于在宽屏上阅读；设为 0 可停用",
 				"option-enabled-id": "styleWidthEnabled",
 				"option-id": "styleWidth",
 				unit: "%",
@@ -18247,16 +18247,16 @@ function _sfc_render(_ctx, _cache) {
 			}),
 			createVNode(_component_OptionDivider),
 			createVNode(_component_OptionRow, {
-				title: "Force alignment of work text",
-				subtitle: "Can sometimes help with readability"
+				title: "强制设置正文对齐方式",
+				subtitle: "有时可以提升可读性"
 			}, {
 				default: withCtx(() => [createVNode(_component_OptionForceAlignment)]),
 				_: 1
 			}),
 			createVNode(_component_OptionDivider),
 			createVNode(_component_OptionRow, {
-				title: "Show stats as columns",
-				subtitle: "Applies to both work and chapter stats"
+				title: "按列显示统计信息",
+				subtitle: "同时应用于作品和章节统计"
 			}, {
 				default: withCtx(() => [createVNode(_component_OptionSwitch, { "option-id": "showStatsColumns" })]),
 				_: 1

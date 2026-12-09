@@ -1,6 +1,6 @@
 {
   "manifest_version": 2,
-  "name": "AO3 Translator",
+  "name": "AO3 中文翻译",
   "version": "1.10.2",
   "description": "AO3 中文阅读体验增强（V-Lipset/ao3-chinese 内置版）",
   "browser_specific_settings": {

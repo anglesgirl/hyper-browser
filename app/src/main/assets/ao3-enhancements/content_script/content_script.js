@@ -213,19 +213,19 @@
       value(type) {
         switch (type) {
           case "r" /* Rating */:
-            return "Rating";
+            return "\u5206\u7EA7";
           case "w" /* ArchiveWarning */:
-            return "Archive Warning";
+            return "\u6863\u6848\u8B66\u544A";
           case "c" /* Category */:
-            return "Category";
+            return "\u5206\u7C7B";
           case "f" /* Fandom */:
-            return "Fandom";
+            return "\u540C\u4EBA\u5708";
           case "R" /* Relationship */:
-            return "Relationship";
+            return "\u5173\u7CFB";
           case "C" /* Character */:
-            return "Character";
+            return "\u89D2\u8272";
           case "F" /* Freeform */:
-            return "Additional Tags";
+            return "\u9644\u52A0\u6807\u7B7E";
         }
       }
     },
@@ -611,16 +611,16 @@
     }
     processBlurb(blurb) {
       let { options: { hideLanguages, hideAuthors, hideCrossovers, hideTags } } = this, hideReasons = {};
-      hideLanguages?.enabled && blurb.language && !hideLanguages.show.some((e) => e.label === blurb.language) && addHideReason(hideReasons, "Language", blurb.language), hideCrossovers?.enabled && blurb.fandoms.length > hideCrossovers.maxFandoms && addHideReason(hideReasons, "Too many fandoms", `${blurb.fandoms.length} > ${hideCrossovers.maxFandoms}`);
+      hideLanguages?.enabled && blurb.language && !hideLanguages.show.some((e) => e.label === blurb.language) && addHideReason(hideReasons, "\u8BED\u8A00", blurb.language), hideCrossovers?.enabled && blurb.fandoms.length > hideCrossovers.maxFandoms && addHideReason(hideReasons, "\u540C\u4EBA\u5708\u8FC7\u591A", `${blurb.fandoms.length} > ${hideCrossovers.maxFandoms}`);
       let tagMatches = hideTags?.enabled ? blurb.tags.map((tag) => hideTags.filters.find((filter) => tagFilterMatchesTag(filter, tag))).filter((e) => e !== void 0) : [], authorFilters = hideAuthors?.enabled ? blurb.authors.map((author) => hideAuthors.filters.find((filter) => filter.userId === author.userId && (filter.pseud === void 0 || filter.pseud === author.pseud))).filter((e) => e !== void 0) : [], pseudMatches = hideAuthors?.enabled ? blurb.authors.map((author) => hideAuthors.filters.find((filter) => filter.userId === author.userId && filter.pseud !== void 0 && filter.pseud === author.pseud)).filter((e) => e !== void 0) : [];
       if ([...tagMatches, ...authorFilters, ...pseudMatches].some((f) => f?.invert))
         return hideReasons;
       for (let tagFilter of tagMatches)
-        addHideReason(hideReasons, tagFilter.type ? TagType.toDisplayString(tagFilter.type) : "Tag", tagFilter.name);
+        addHideReason(hideReasons, tagFilter.type ? TagType.toDisplayString(tagFilter.type) : "\u6807\u7B7E", tagFilter.name);
       for (let authorFilter of authorFilters)
-        addHideReason(hideReasons, "Author", authorFilter.userId);
+        addHideReason(hideReasons, "\u4F5C\u8005", authorFilter.userId);
       for (let authorFilter of pseudMatches)
-        addHideReason(hideReasons, "Author", `${authorFilter.userId} (${authorFilter.pseud})`);
+        addHideReason(hideReasons, "\u4F5C\u8005", `${authorFilter.userId} (${authorFilter.pseud})`);
       return hideReasons;
     }
     hideWork(blurb, reasons) {
@@ -630,7 +630,7 @@
         blurb.hidden = !0;
         return;
       }
-      let reasonText = Object.entries(reasons).map(([key, vals]) => `${key}: ${vals.join(", ")}`).join(" | "), isHiddenSpan = /* @__PURE__ */ dom_default.createElement("span", { title: "This work is hidden." }, /* @__PURE__ */ dom_default.createElement(eye_off_default, null)), wasHiddenSpan = /* @__PURE__ */ dom_default.createElement("span", { title: "This work was hidden." }, /* @__PURE__ */ dom_default.createElement(eye_default, null)), showButtonSpan = /* @__PURE__ */ dom_default.createElement("span", null, /* @__PURE__ */ dom_default.createElement(eye_default, null), " ", "Show"), hideButtonSpan = /* @__PURE__ */ dom_default.createElement("span", null, /* @__PURE__ */ dom_default.createElement(eye_off_default, null), " ", "Hide"), toggleButton = /* @__PURE__ */ dom_default.createElement("button", null, showButtonSpan), msg = /* @__PURE__ */ dom_default.createElement("div", { class: `${ADDON_CLASS}  ${ADDON_CLASS}--hide-works--msg` }, /* @__PURE__ */ dom_default.createElement("div", null, isHiddenSpan, /* @__PURE__ */ dom_default.createElement("em", null, reasonText)), /* @__PURE__ */ dom_default.createElement("div", { class: "actions" }, toggleButton));
+      let reasonText = Object.entries(reasons).map(([key, vals]) => `${key}: ${vals.join(", ")}`).join(" | "), isHiddenSpan = /* @__PURE__ */ dom_default.createElement("span", { title: "\u6B64\u4F5C\u54C1\u5DF2\u9690\u85CF\u3002" }, /* @__PURE__ */ dom_default.createElement(eye_off_default, null)), wasHiddenSpan = /* @__PURE__ */ dom_default.createElement("span", { title: "\u6B64\u4F5C\u54C1\u6B64\u524D\u5DF2\u9690\u85CF\u3002" }, /* @__PURE__ */ dom_default.createElement(eye_default, null)), showButtonSpan = /* @__PURE__ */ dom_default.createElement("span", null, /* @__PURE__ */ dom_default.createElement(eye_default, null), " ", "\u663E\u793A"), hideButtonSpan = /* @__PURE__ */ dom_default.createElement("span", null, /* @__PURE__ */ dom_default.createElement(eye_off_default, null), " ", "\u9690\u85CF"), toggleButton = /* @__PURE__ */ dom_default.createElement("button", null, showButtonSpan), msg = /* @__PURE__ */ dom_default.createElement("div", { class: `${ADDON_CLASS}  ${ADDON_CLASS}--hide-works--msg` }, /* @__PURE__ */ dom_default.createElement("div", null, isHiddenSpan, /* @__PURE__ */ dom_default.createElement("em", null, reasonText)), /* @__PURE__ */ dom_default.createElement("div", { class: "actions" }, toggleButton));
       toggleButton.addEventListener("click", (e) => {
         e.preventDefault(), wrapper.dataset.ao3eHidden !== void 0 ? (isHiddenSpan.parentNode.replaceChild(wasHiddenSpan, isHiddenSpan), toggleButton.replaceChild(hideButtonSpan, showButtonSpan), delete wrapper.dataset.ao3eHidden) : (wasHiddenSpan.parentNode.replaceChild(isHiddenSpan, wasHiddenSpan), toggleButton.replaceChild(showButtonSpan, hideButtonSpan), wrapper.dataset.ao3eHidden = "");
       }), blurb.insertBefore(msg, blurb.childNodes[0]);
@@ -704,18 +704,18 @@
   }
   function formatDuration(totalSeconds) {
     let [days, hours, minutes] = processTime(totalSeconds);
-    return Object.entries({ day: days, hour: hours, min: minutes }).map(([type, amount]) => amount ? `${amount} ${type}${amount > 1 ? "s" : ""}` : null).filter((x) => x !== null).join(", ");
+    return Object.entries({ \u5929: days, \u5C0F\u65F6: hours, \u5206\u949F: minutes }).map(([type, amount]) => amount ? `${amount}${type}` : null).filter((x) => x !== null).join("\u3001");
   }
   function formatTime(date) {
     return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
   }
   function formatFinishAt(totalSeconds) {
     let now = Date.now(), completion = new Date(now + totalSeconds * 1e3), formatted = formatTime(completion), dateDiff = Math.floor((completion.getTime() - now) / (1e3 * 60 * 60 * 24));
-    return dateDiff === 1 ? formatted = `tomorrow @ ${formatted}` : dateDiff > 1 && (formatted = `in ${dateDiff} days @ ${formatted}`), formatted;
+    return dateDiff === 1 ? formatted = `\u660E\u5929 ${formatted}` : dateDiff > 1 && (formatted = `${dateDiff} \u5929\u540E ${formatted}`), formatted;
   }
   function finishAtValueElement(totalSeconds) {
     let valueElement, calcData = () => {
-      let value = formatFinishAt(totalSeconds), title = `Using current time of ${formatTime(/* @__PURE__ */ new Date())}. Click to update.`;
+      let value = formatFinishAt(totalSeconds), title = `\u6309\u5F53\u524D\u65F6\u95F4 ${formatTime(/* @__PURE__ */ new Date())} \u8BA1\u7B97\u3002\u70B9\u51FB\u4EE5\u66F4\u65B0\u3002`;
       return {
         value,
         title,
@@ -763,7 +763,7 @@
         if ((this.options.showChapterWords || this.options.showChapterTime || this.options.showChapterFinish) && this.addWordsAndTime(chapter, chapterStats), this.options.showChapterDate) {
           let workId = new URL(document.location.toString()).pathname.split("/")[2], value = chapterDates[Number.parseInt(chapter.id.substring(8)) - 1];
           chapterStats.push({
-            label: "Published:",
+            label: "\u53D1\u5E03\u4E8E\uFF1A",
             value: /* @__PURE__ */ dom_default.createElement("a", { href: `https://archiveofourown.org/works/${workId}/navigate` }, value),
             klass: "published"
           });
@@ -775,7 +775,7 @@
             class: `${ADDON_CLASS}  ${ADDON_CLASS}--chapter-stats module`,
             role: "complementary"
           },
-          /* @__PURE__ */ dom_default.createElement("h3", { class: "heading" }, "Chapter stats:"),
+          /* @__PURE__ */ dom_default.createElement("h3", { class: "heading" }, "\u7AE0\u8282\u7EDF\u8BA1\uFF1A"),
           /* @__PURE__ */ dom_default.createElement("blockquote", { class: "meta" }, /* @__PURE__ */ dom_default.createElement("dl", { class: "stats" }, chapterStats.map(({ label, value, klass }) => /* @__PURE__ */ dom_default.createElement("div", null, /* @__PURE__ */ dom_default.createElement("dt", { class: klass }, label), /* @__PURE__ */ dom_default.createElement("dd", { class: klass }, value)))))
         );
         lastPrefaceModule.parentNode.insertBefore(
@@ -792,15 +792,15 @@
         return;
       let chapterWordCount = chapterTextElement.textContent.split(/\s+/).length, totalSeconds = chapterWordCount / this.options.wordsPerMinute * 60;
       this.options.showChapterWords && chapterStats.push({
-        label: "Words:",
+        label: "\u5B57\u6570\uFF1A",
         value: `${chapterWordCount}`,
         klass: "words"
       }), this.options.showChapterTime && chapterStats.push({
-        label: "Reading time:",
+        label: "\u9605\u8BFB\u65F6\u957F\uFF1A",
         value: `${formatDuration(totalSeconds)}`,
         klass: "reading-time"
       }), this.options.showChapterFinish && chapterStats.push({
-        label: "Finish reading at:",
+        label: "\u9884\u8BA1\u8BFB\u5B8C\u65F6\u95F4\uFF1A",
         value: finishAtValueElement(totalSeconds),
         klass: "finish-at"
       });
@@ -872,13 +872,13 @@
       let totalSeconds = Number.parseInt(wordsElement.textContent.replace(/,/g, "")) / this.options.wordsPerMinute * 60, beforeNode = wordsElement.parentNode.nextSibling, parentNode = beforeNode.parentNode, readingTime = formatDuration(totalSeconds);
       this.options.showTotalTime && (beforeNode = this.addStatsItem(
         "reading-time",
-        "Reading time:",
+        "\u9605\u8BFB\u65F6\u957F\uFF1A",
         readingTime,
         parentNode,
         beforeNode
       ).nextSibling), this.options.showTotalFinish && this.addStatsItem(
         "finish-at",
-        "Finish reading at:",
+        "\u9884\u8BA1\u8BFB\u5B8C\u65F6\u95F4\uFF1A",
         finishAtValueElement(totalSeconds),
         parentNode,
         beforeNode
@@ -894,7 +894,7 @@
       let ratioPercent = `${(kudos / hits * 100).toFixed(2)}%`;
       this.addStatsItem(
         "kudos-hits-ratio",
-        "Kudos/Hits:",
+        "\u8D5E\u6570/\u70B9\u51FB\u6570\uFF1A",
         ratioPercent,
         statsElement,
         hitsElement.nextSibling
@@ -1019,7 +1019,7 @@
             "data-toggle": "dropdown"
           },
           /* @__PURE__ */ dom_default.createElement(icon_default, null),
-          /* @__PURE__ */ dom_default.createElement("span", null, "AO3 Enhancements")
+          /* @__PURE__ */ dom_default.createElement("span", null, "AO3 \u589E\u5F3A\u529F\u80FD")
         ),
         /* @__PURE__ */ dom_default.createElement("ul", { class: "dropdown-menu menu", role: "menu" })
       );
@@ -1033,7 +1033,7 @@
               e.preventDefault(), api.openOptionsPage.sendToBackground();
             }
           },
-          /* @__PURE__ */ dom_default.createElement("span", null, "Options"),
+          /* @__PURE__ */ dom_default.createElement("span", null, "\u9009\u9879"),
           /* @__PURE__ */ dom_default.createElement(openInNew_default, null)
         )
       );
