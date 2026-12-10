@@ -1,0 +1,6 @@
+Cat Catch (猫抓) 2.7.4
+Copyright and upstream project: https://github.com/xifangczy/cat-catch
+Source revision: 33b21ba98995d01602cd289f082754fa00ccf042
+License: GNU General Public License v3.0 only (GPL-3.0-only); see LICENSE in this directory.
+
+The extension files are bundled from the upstream Firefox build. The only packaging change is using the upstream manifest.firefox.json as manifest.json so GeckoView can load the Firefox-compatible extension. The app integrates the existing extension popup and download requests with GeckoView's ActionDelegate and DownloadDelegate.

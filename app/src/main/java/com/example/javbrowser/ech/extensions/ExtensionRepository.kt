@@ -709,6 +709,55 @@ class ExtensionRepository(
         Log.i(TAG, "AO3 Enhancements v0.7.0 reconciled via ensureBuiltIn; enabled=$desiredEnabled")
     }
 
+    /**
+     * 安装随包内置的 Cat Catch Firefox WebExtension（xifangczy/cat-catch，v2.7.4，GPL-3.0-only）。
+     * 使用上游 Firefox manifest 与扩展 popup；GeckoView 通过现有 ActionDelegate 和 DownloadDelegate
+     * 将猫抓操作与下载接入浏览器原生界面和下载队列。
+     */
+    suspend fun installBundledCatCatch() {
+        val guid = "xifangczy@gmail.com"
+        val existing = installedState.value.firstOrNull { it.guid == guid }
+        val installedExtension = withContext(Dispatchers.Main.immediate) {
+            val controller = GeckoRuntimeProvider.get(context).webExtensionController
+            val result = runCatching {
+                controller.ensureBuiltIn("resource://android/assets/cat-catch/", guid)
+            }.getOrElse { error ->
+                Log.e(TAG, "Cat Catch ensureBuiltIn threw", error)
+                throw error
+            }
+            val ext = runCatching { withTimeout(30_000) { result.await() } }
+                .getOrElse { error ->
+                    Log.e(TAG, "Cat Catch ensureBuiltIn await failed", error)
+                    throw error
+                }
+            if (ext == null) {
+                Log.e(TAG, "Cat Catch ensureBuiltIn returned null")
+                throw IllegalStateException("ensureBuiltIn returned null for $guid")
+            }
+            ext
+        }
+        val extension = installedExtension as? WebExtension
+            ?: throw IllegalStateException("GeckoView returned an invalid Cat Catch extension.")
+        val desiredEnabled = existing?.enabled ?: extension.metaData.enabled
+        if (extension.metaData.enabled != desiredEnabled) {
+            invokeWebExtensionMethod(if (desiredEnabled) "enable" else "disable", extension, ENABLE_SOURCE_APP)
+        }
+        configureExtensionAndSessions(extension)
+        upsertInstalled(
+            InstalledExtensionState(
+                guid = guid,
+                name = "猫抓 Cat Catch",
+                version = extension.metaData.version.ifBlank { "2.7.4" },
+                enabled = desiredEnabled,
+                source = "Bundled · GPL-3.0-only",
+                permissionsSnapshot = extension.extensionPermissionsSnapshot(),
+                xpiPath = null,
+                installedAt = existing?.installedAt ?: System.currentTimeMillis()
+            )
+        )
+        Log.i(TAG, "Cat Catch v${extension.metaData.version} reconciled via ensureBuiltIn; enabled=$desiredEnabled")
+    }
+
     private fun WebExtension.toInstalledState(
         existing: InstalledExtensionState?,
         enabledOverride: Boolean? = null

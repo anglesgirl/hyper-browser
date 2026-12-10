@@ -77,6 +77,19 @@ jobs:
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --console=plain
 
+      - name: Verify Cat Catch assets in APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          test -n "$apk"
+          unzip -p "$apk" assets/cat-catch/manifest.json | grep -F '"version": "2.7.4"'
+          unzip -p "$apk" assets/cat-catch/manifest.json | grep -F '"id": "xifangczy@gmail.com"'
+          unzip -l "$apk" | grep -F 'assets/cat-catch/js/m3u8.js'
+          unzip -l "$apk" | grep -F 'assets/cat-catch/js/m3u8.downloader.js'
+          unzip -l "$apk" | grep -F 'assets/cat-catch/LICENSE'
+          unzip -p "$apk" assets/cat-catch/NOTICE.txt | grep -F 'GPL-3.0-only'
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:

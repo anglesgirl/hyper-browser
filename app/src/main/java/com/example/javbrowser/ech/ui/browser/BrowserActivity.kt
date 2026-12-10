@@ -1406,6 +1406,10 @@ private fun BrowserScreen(
     }
 
     LaunchedEffect(Unit) {
+        runCatching { app.extensions.installBundledCatCatch() }
+            .onFailure { error ->
+                message = "猫抓加载失败：${error.message ?: error.javaClass.simpleName}"
+            }
         runCatching { app.extensions.refreshInstalledFromRuntime() }
     }
 
