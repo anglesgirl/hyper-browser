@@ -378,4 +378,3 @@ createRoot(document.getElementById("root")!).render(
     <HomePage />
   </React.StrictMode>,
 );
-type CatCatchState = { installed: boolean; enabled: boolean; version: string };
