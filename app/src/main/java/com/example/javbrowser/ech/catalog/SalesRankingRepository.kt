@@ -45,63 +45,74 @@ class SalesRankingRepository(private val context: Context) {
         LOAD_MUTEX.lock()
         return try {
             withContext(Dispatchers.IO) {
-            val cached = readCache()
-            if (!forceRefresh && cached != null && System.currentTimeMillis() - cached.optLong("updatedAt") < CACHE_MAX_AGE) {
-                return@withContext cached.put("fromCache", true)
-            }
-            val sections = coroutineScope {
-                SOURCES.map { source -> async(Dispatchers.IO) { loadSource(source) } }.awaitAll()
-            }
-            val now = System.currentTimeMillis()
-            val freshCount = sections.count { it.optJSONArray("items")?.length()?.let { count -> count > 0 } == true }
-            val oldById = mutableMapOf<String, JSONObject>()
-            cached?.optJSONArray("sections")?.let { oldSections ->
-                for (index in 0 until oldSections.length()) {
-                    oldSections.optJSONObject(index)?.let { oldById[it.optString("id")] = it }
+                val cached = readCache()
+                val attemptTime = System.currentTimeMillis()
+                val cachedHasFailures = cached?.optJSONArray("sections")?.let { cachedSections ->
+                    (0 until cachedSections.length()).any { index ->
+                        !cachedSections.optJSONObject(index)?.optString("error").isNullOrBlank()
+                    }
+                } == true
+                val cacheAge = cached?.let {
+                    attemptTime - it.optLong("lastAttemptAt", it.optLong("updatedAt"))
+                } ?: Long.MAX_VALUE
+                val cacheTtl = if (cachedHasFailures) FAILURE_RETRY_AGE else CACHE_MAX_AGE
+                if (!forceRefresh && cached != null && cacheAge < cacheTtl) {
+                    return@withContext cached.put("fromCache", true)
                 }
-            }
-            var staleCount = 0
-            val mergedSections = JSONArray()
-            sections.forEach { fresh ->
-                val freshItems = fresh.optJSONArray("items")?.length() ?: 0
-                if (freshItems > 0) {
-                    fresh.put("updatedAt", now)
-                    mergedSections.put(fresh)
-                } else {
-                    val old = oldById[fresh.optString("id")]
-                    if (old == null) {
+                val sections = coroutineScope {
+                    SOURCES.map { source -> async(Dispatchers.IO) { loadSource(source) } }.awaitAll()
+                }
+                val now = System.currentTimeMillis()
+                val freshCount = sections.count { it.optJSONArray("items")?.length()?.let { count -> count > 0 } == true }
+                val oldById = mutableMapOf<String, JSONObject>()
+                cached?.optJSONArray("sections")?.let { oldSections ->
+                    for (index in 0 until oldSections.length()) {
+                        oldSections.optJSONObject(index)?.let { oldById[it.optString("id")] = it }
+                    }
+                }
+                var staleCount = 0
+                val mergedSections = JSONArray()
+                sections.forEach { fresh ->
+                    val freshItems = fresh.optJSONArray("items")?.length() ?: 0
+                    if (freshItems > 0) {
                         fresh.put("updatedAt", now)
                         mergedSections.put(fresh)
                     } else {
-                        val preserved = JSONObject(old.toString())
-                        val cachedAt = preserved.optLong(
-                            "cachedAt",
-                            preserved.optLong("updatedAt", cached?.optLong("updatedAt") ?: 0L)
-                        )
-                        preserved.put("error", fresh.optString("error"))
-                            .put("cachedAt", cachedAt)
-                        mergedSections.put(preserved)
-                        staleCount++
+                        val old = oldById[fresh.optString("id")]
+                        if (old == null) {
+                            fresh.put("updatedAt", now)
+                            mergedSections.put(fresh)
+                        } else {
+                            val preserved = JSONObject(old.toString())
+                            val cachedAt = preserved.optLong(
+                                "cachedAt",
+                                preserved.optLong("updatedAt", cached?.optLong("updatedAt") ?: 0L)
+                            )
+                            preserved.put("error", fresh.optString("error"))
+                                .put("cachedAt", cachedAt)
+                            mergedSections.put(preserved)
+                            staleCount++
+                        }
                     }
                 }
-            }
-            val result = JSONObject()
-                .put("sections", mergedSections)
-                .put("updatedAt", if (freshCount > 0) now else cached?.optLong("updatedAt", now) ?: now)
-                .put("fromCache", freshCount == 0 && cached != null)
-                .put("successCount", freshCount)
-                .put("sourceCount", SOURCES.size)
-            when {
-                freshCount == 0 && cached != null -> result.put(
-                    "warning",
-                    "这次六个来源都未取得新榜单；暂显示上次可用数据，各来源错误与缓存时间列在来源卡片中。"
-                )
-                staleCount > 0 -> result.put(
-                    "warning",
-                    "部分来源更新失败，仍显示其上次可用榜单；请查看带“缓存”标记的来源卡片。"
-                )
-            }
-            if (freshCount > 0) saveCache(result)
+                val result = JSONObject()
+                    .put("sections", mergedSections)
+                    .put("updatedAt", if (freshCount > 0) now else cached?.optLong("updatedAt", now) ?: now)
+                    .put("lastAttemptAt", now)
+                    .put("fromCache", freshCount == 0 && cached != null)
+                    .put("successCount", freshCount)
+                    .put("sourceCount", SOURCES.size)
+                when {
+                    freshCount == 0 && cached != null -> result.put(
+                        "warning",
+                        "这次六个来源都未取得新榜单；暂显示上次可用数据，各来源错误与缓存时间列在来源卡片中。"
+                    )
+                    staleCount > 0 -> result.put(
+                        "warning",
+                        "部分来源更新失败，仍显示其上次可用榜单；请查看带“缓存”标记的来源卡片。"
+                    )
+                }
+                saveCache(result)
                 result
             }
         } finally {
@@ -347,6 +358,7 @@ class SalesRankingRepository(private val context: Context) {
     companion object {
         private val LOAD_MUTEX = Mutex()
         const val CACHE_MAX_AGE = 24L * 60 * 60 * 1000
+        private const val FAILURE_RETRY_AGE = 10L * 60 * 1000
         private const val MAX_BODY_BYTES = 4L * 1024 * 1024
         private const val MAX_REDIRECTS = 5
         private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)

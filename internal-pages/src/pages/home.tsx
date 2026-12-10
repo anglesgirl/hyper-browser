@@ -68,6 +68,8 @@ function HomePage() {
   const [sites, setSites] = useState<CatalogSite[]>([]);
   const [sitesLoading, setSitesLoading] = useState(true);
   const [catCatch, setCatCatch] = useState<CatCatchState | null>(null);
+  const [catCatchLoading, setCatCatchLoading] = useState(true);
+  const [catCatchError, setCatCatchError] = useState("");
   const [page, setPage] = useState<Page>("home");
   const [query, setQuery] = useState("");
   const searchRequestId = useRef(0);
@@ -98,9 +100,17 @@ function HomePage() {
       }
     });
     void window.hyperBrowser.requestCatCatchState().then((state) => {
-      if (active) setCatCatch(state);
+      if (active) {
+        setCatCatch(state);
+        setCatCatchError("");
+        setCatCatchLoading(false);
+      }
     }).catch(() => {
-      if (active) setCatCatch(null);
+      if (active) {
+        setCatCatch(null);
+        setCatCatchError("无法读取扩展状态；可点“刷新”重试。");
+        setCatCatchLoading(false);
+      }
     });
     return () => { active = false; };
   }, []);
@@ -165,6 +175,19 @@ function HomePage() {
     }
   }
 
+  async function refreshCatCatchState() {
+    setCatCatchLoading(true);
+    setCatCatchError("");
+    try {
+      setCatCatch(await window.hyperBrowser.requestCatCatchState());
+    } catch (error) {
+      setCatCatch(null);
+      setCatCatchError(error instanceof Error ? error.message : "无法读取扩展状态。");
+    } finally {
+      setCatCatchLoading(false);
+    }
+  }
+
   return (
     <main className="home-page">
       <header className="home-header">
@@ -216,8 +239,9 @@ function HomePage() {
               <div className="sniffer-heading">
                 <div><p className="eyebrow">BROWSER MEDIA TOOL</p><h2 id="sniffer-title">猫抓 · 媒体嗅探</h2></div>
                 <span className={`extension-state ${catCatch?.enabled ? "is-ready" : "is-warning"}`}>
-                  {catCatch === null ? "检查中" : catCatch.enabled ? `已启用${catCatch.version ? ` · v${catCatch.version}` : ""}` : catCatch.installed ? "已安装但停用" : "未检测到扩展"}
+                  {catCatchLoading ? "检查中" : catCatch === null ? "状态不可用" : catCatch.enabled ? `已启用${catCatch.version ? ` · v${catCatch.version}` : ""}` : catCatch.installed ? "已安装但停用" : "未检测到扩展"}
                 </span>
+                <button type="button" className="text-button" onClick={() => void refreshCatCatchState()} disabled={catCatchLoading}>刷新</button>
               </div>
               <p>进入视频网页并开始播放后，从浏览器扩展菜单打开猫抓；已检测到的视频/音频可在媒体面板复制或加入下载队列。</p>
               <div className="sniffer-actions">
@@ -225,6 +249,7 @@ function HomePage() {
                 <button type="button" className="secondary-button" onClick={() => window.hyperBrowser.showDetectedMedia()}>已嗅探媒体</button>
                 <button type="button" className="text-button" onClick={() => window.hyperBrowser.showDownloads()}>下载队列</button>
               </div>
+              {catCatchError && <p className="source-error" role="status">{catCatchError}</p>}
             </div>
           </section>
 
