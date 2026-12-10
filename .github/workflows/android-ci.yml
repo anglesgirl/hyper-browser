@@ -8,6 +8,7 @@ on:
       - ao3-reader
       - test/ao3-enhancements
       - feat/javbrowser-ech-media-sniffer
+      - fix/cat-catch-runtime-adblock
 
 permissions:
   contents: read
@@ -74,10 +75,21 @@ jobs:
       - name: Run Android lint
         run: ./gradlew :app:lintDebug --console=plain
 
+      - name: Verify bundled extension runtime wiring
+        shell: bash
+        run: |
+          set -euo pipefail
+          repository="app/src/main/java/com/example/javbrowser/ech/extensions/ExtensionRepository.kt"
+          activity="app/src/main/java/com/example/javbrowser/ech/ui/browser/BrowserActivity.kt"
+          grep -F 'controller.ensureBuiltIn(assetDirectory, guid)' "$repository"
+          grep -F 'listRuntimeExtensions().firstOrNull { it.id == guid }' "$repository"
+          grep -F 'app.extensions.installBundledCatCatch()' "$activity"
+          grep -F 'app.extensions.installBundledUBlockOrigin()' "$activity"
+
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --console=plain
 
-      - name: Verify Cat Catch assets in APK
+      - name: Verify bundled Cat Catch and uBlock Origin assets in APK
         shell: bash
         run: |
           set -euo pipefail
@@ -89,6 +101,12 @@ jobs:
           unzip -l "$apk" | grep -F 'assets/cat-catch/js/m3u8.downloader.js'
           unzip -l "$apk" | grep -F 'assets/cat-catch/LICENSE'
           unzip -p "$apk" assets/cat-catch/NOTICE.txt | grep -F 'GPL-3.0-only'
+          unzip -p "$apk" assets/ublock-origin/manifest.json | grep -F '"version": "1.75.0"'
+          unzip -p "$apk" assets/ublock-origin/manifest.json | grep -F '"id": "uBlock0@raymondhill.net"'
+          unzip -p "$apk" assets/ublock-origin/manifest.json | grep -F '"webRequestBlocking"'
+          unzip -l "$apk" | grep -F 'assets/ublock-origin/js/vapi.js'
+          unzip -l "$apk" | grep -F 'assets/ublock-origin/assets/thirdparties/easylist/easylist.txt'
+          unzip -p "$apk" assets/ublock-origin/LICENSE.txt | grep -F 'GNU GENERAL PUBLIC LICENSE'
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

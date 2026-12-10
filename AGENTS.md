@@ -127,6 +127,7 @@ pnpm --dir internal-pages build
 - XPI 下载可在 `Dispatchers.IO`；`webExtensionController.install/list/enable/disable/uninstall` 必须在 `Dispatchers.Main.immediate`。
 - 安装权限由 runtime 的 `promptDelegate` 处理，并保留超时与失败结果；不能让 UI 永久停在 Installing。
 - GeckoView 或 Android API 不支持的扩展能力必须明确失败，不能返回伪成功。
+- 内置 Cat Catch 与 uBlock Origin 使用 `ensureBuiltIn` 安装后必须核对 `controller.list()` 的运行时注册状态；保留用户已停用状态，只有确认已注册后才能显示为已安装。
 - 扩展的 action/popup、tabs、新窗口、下载和通知都应接入浏览器现有会话与系统能力，不建立只在管理页里生效的平行状态。
 - Popup 内打开新页或选项页时，同时处理扩展 tab delegate 和 popup session 的 `NavigationDelegate.onNewSession`，新标签建立后关闭 popup。
 - Popup 覆盖层不能遮挡其 GeckoView 的可交互区域。

@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.sync.Mutex
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -113,6 +114,7 @@ class ExtensionRepository(
     private val menuActions = mutableMapOf<String, WebExtension.Action>()
     private val boundSessions = Collections.newSetFromMap(WeakHashMap<GeckoSession, Boolean>())
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val bundledExtensionInstallMutex = Mutex()
     private var activeMenuSession: GeckoSession? = null
     private var menuActionGeneration = 0L
 
@@ -710,52 +712,87 @@ class ExtensionRepository(
     }
 
     /**
-     * 安装随包内置的 Cat Catch Firefox WebExtension（xifangczy/cat-catch，v2.7.4，GPL-3.0-only）。
-     * 使用上游 Firefox manifest 与扩展 popup；GeckoView 通过现有 ActionDelegate 和 DownloadDelegate
-     * 将猫抓操作与下载接入浏览器原生界面和下载队列。
+     * Install and verify bundled GeckoView extensions. The runtime list check is intentional:
+     * a successful ensureBuiltIn result alone must not make the UI claim an extension is ready.
      */
     suspend fun installBundledCatCatch() {
-        val guid = "xifangczy@gmail.com"
-        val existing = installedState.value.firstOrNull { it.guid == guid }
-        val installedExtension = withContext(Dispatchers.Main.immediate) {
-            val controller = GeckoRuntimeProvider.get(context).webExtensionController
-            val result = runCatching {
-                controller.ensureBuiltIn("resource://android/assets/cat-catch/", guid)
-            }.getOrElse { error ->
-                Log.e(TAG, "Cat Catch ensureBuiltIn threw", error)
+        installBundledExtension(
+            assetDirectory = "resource://android/assets/cat-catch/",
+            guid = CAT_CATCH_EXTENSION_ID,
+            name = "猫抓 Cat Catch",
+            fallbackVersion = "2.7.4",
+            source = "Bundled · GPL-3.0-only"
+        )
+    }
+
+    /** Install uBlock Origin (Firefox Android build, GPL-3.0-only) as the default ad blocker. */
+    suspend fun installBundledUBlockOrigin() {
+        installBundledExtension(
+            assetDirectory = "resource://android/assets/ublock-origin/",
+            guid = UBLOCK_ORIGIN_EXTENSION_ID,
+            name = "uBlock Origin",
+            fallbackVersion = "1.75.0",
+            source = "Bundled · GPL-3.0-only"
+        )
+    }
+
+    private suspend fun installBundledExtension(
+        assetDirectory: String,
+        guid: String,
+        name: String,
+        fallbackVersion: String,
+        source: String
+    ) {
+        bundledExtensionInstallMutex.lock()
+        try {
+            val existing = installedState.value.firstOrNull { it.guid == guid }
+            val runtimeExtension = try {
+                withContext(Dispatchers.Main.immediate) {
+                    val controller = GeckoRuntimeProvider.get(context).webExtensionController
+                    val result = controller.ensureBuiltIn(assetDirectory, guid)
+                    withTimeout(30_000) { result.await() }
+                    listRuntimeExtensions().firstOrNull { it.id == guid }
+                } ?: throw IllegalStateException("$name was not registered in GeckoView after ensureBuiltIn.")
+            } catch (error: Throwable) {
+                Log.e(TAG, "$name ensureBuiltIn or runtime registration check failed", error)
                 throw error
             }
-            val ext = runCatching { withTimeout(30_000) { result.await() } }
-                .getOrElse { error ->
-                    Log.e(TAG, "Cat Catch ensureBuiltIn await failed", error)
-                    throw error
+
+            val desiredEnabled = existing?.enabled ?: runtimeExtension.metaData.enabled
+            withContext(Dispatchers.Main.immediate) {
+                if (runtimeExtension.metaData.enabled != desiredEnabled) {
+                    invokeWebExtensionMethod(if (desiredEnabled) "enable" else "disable", runtimeExtension, ENABLE_SOURCE_APP)
                 }
-            if (ext == null) {
-                Log.e(TAG, "Cat Catch ensureBuiltIn returned null")
-                throw IllegalStateException("ensureBuiltIn returned null for $guid")
             }
-            ext
-        }
-        val extension = installedExtension as? WebExtension
-            ?: throw IllegalStateException("GeckoView returned an invalid Cat Catch extension.")
-        val desiredEnabled = existing?.enabled ?: extension.metaData.enabled
-        if (extension.metaData.enabled != desiredEnabled) {
-            invokeWebExtensionMethod(if (desiredEnabled) "enable" else "disable", extension, ENABLE_SOURCE_APP)
-        }
-        configureExtensionAndSessions(extension)
-        upsertInstalled(
-            InstalledExtensionState(
-                guid = guid,
-                name = "猫抓 Cat Catch",
-                version = extension.metaData.version.ifBlank { "2.7.4" },
-                enabled = desiredEnabled,
-                source = "Bundled · GPL-3.0-only",
-                permissionsSnapshot = extension.extensionPermissionsSnapshot(),
-                xpiPath = null,
-                installedAt = existing?.installedAt ?: System.currentTimeMillis()
+            val verifiedExtension = withContext(Dispatchers.Main.immediate) {
+                listRuntimeExtensions().firstOrNull { it.id == guid }
+            } ?: throw IllegalStateException("$name disappeared from GeckoView's runtime extension list.")
+            if (verifiedExtension.metaData.enabled != desiredEnabled) {
+                throw IllegalStateException("$name is registered but its enabled state did not apply.")
+            }
+            withContext(Dispatchers.Main.immediate) {
+                configureExtensionAndSessions(verifiedExtension)
+            }
+            upsertInstalled(
+                InstalledExtensionState(
+                    guid = guid,
+                    name = name,
+                    version = verifiedExtension.metaData.version.ifBlank { fallbackVersion },
+                    enabled = desiredEnabled,
+                    source = source,
+                    permissionsSnapshot = verifiedExtension.extensionPermissionsSnapshot(),
+                    xpiPath = null,
+                    installedAt = existing?.installedAt ?: System.currentTimeMillis()
+                )
             )
-        )
-        Log.i(TAG, "Cat Catch v${extension.metaData.version} reconciled via ensureBuiltIn; enabled=$desiredEnabled")
+            Log.i(
+                TAG,
+                "$name v${verifiedExtension.metaData.version.ifBlank { fallbackVersion }} " +
+                    "registered in GeckoView; enabled=$desiredEnabled builtIn=${verifiedExtension.isBuiltIn}"
+            )
+        } finally {
+            bundledExtensionInstallMutex.unlock()
+        }
     }
 
     private fun WebExtension.toInstalledState(
@@ -917,6 +954,8 @@ class ExtensionRepository(
 
     private companion object {
         const val INTERNAL_EXTENSION_ID = "hyper-browser-internal@dadigua.com"
+        const val CAT_CATCH_EXTENSION_ID = "xifangczy@gmail.com"
+        const val UBLOCK_ORIGIN_EXTENSION_ID = "uBlock0@raymondhill.net"
         const val ENABLE_SOURCE_USER = 1
         const val ENABLE_SOURCE_APP = 2
     }

@@ -810,13 +810,27 @@ private fun BrowserScreen(
                 return result
             }
             "catcatch.state" -> {
-                val installed = app.extensions.observeInstalled().value.firstOrNull { it.guid == CAT_CATCH_EXTENSION_GUID }
-                okData(
-                    JSONObject()
-                        .put("installed", installed != null)
-                        .put("enabled", installed?.enabled == true)
-                        .put("version", installed?.version ?: "")
-                )
+                val result = GeckoResult<Any>()
+                scope.launch {
+                    val response = runCatching {
+                        app.extensions.installBundledCatCatch()
+                        val installed = app.extensions.observeInstalled().value
+                            .firstOrNull { it.guid == CAT_CATCH_EXTENSION_GUID }
+                            ?: error("Cat Catch was not registered in GeckoView.")
+                        okData(
+                            JSONObject()
+                                .put("installed", true)
+                                .put("enabled", installed.enabled)
+                                .put("version", installed.version)
+                        )
+                    }.getOrElse { throwable ->
+                        JSONObject()
+                            .put("ok", false)
+                            .put("error", throwable.message ?: "Cat Catch installation failed.")
+                    }
+                    completeBridgeResult(result, response)
+                }
+                return result
             }
             "settings.searchEngine.update" -> {
                 profileStore.updateSearchEngine(
@@ -1447,11 +1461,19 @@ private fun BrowserScreen(
     }
 
     LaunchedEffect(Unit) {
+        val extensionFailures = mutableListOf<String>()
         runCatching { app.extensions.installBundledCatCatch() }
             .onFailure { error ->
-                message = "猫抓加载失败：${error.message ?: error.javaClass.simpleName}"
+                extensionFailures += "猫抓加载失败：${error.message ?: error.javaClass.simpleName}"
+            }
+        runCatching { app.extensions.installBundledUBlockOrigin() }
+            .onFailure { error ->
+                extensionFailures += "广告拦截加载失败：${error.message ?: error.javaClass.simpleName}"
             }
         runCatching { app.extensions.refreshInstalledFromRuntime() }
+        if (extensionFailures.isNotEmpty()) {
+            message = extensionFailures.joinToString("；")
+        }
     }
 
     fun showPanel(panel: BrowserPanel) {
