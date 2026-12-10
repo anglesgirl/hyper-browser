@@ -1,4 +1,4 @@
-package com.anglesgirl.ao3reader.gecko
+package com.example.javbrowser.ech.gecko
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,15 +53,15 @@ class GeckoSessionControllerTest {
     @Test
     fun normalizeUrlBuildsDefaultSearchUrlForPlainText() {
         assertEquals(
-            "https://archiveofourown.org/works/search?work_search%5Bquery%5D=hello+world",
+            "https://www.google.com/search?q=hello+world",
             GeckoSessionController.normalizeUrl("hello world")
         )
     }
 
     @Test
-    fun normalizeUrlUsesAo3SearchWhenLegacyCustomTemplateIsConfigured() {
+    fun normalizeUrlUsesConfiguredSearchTemplate() {
         assertEquals(
-            "https://archiveofourown.org/works/search?work_search%5Bquery%5D=hello+world",
+            "https://search.example/?q=hello+world",
             GeckoSessionController.normalizeUrl(
                 input = "hello world",
                 searchUrlTemplate = "https://search.example/?q=%s"
@@ -70,9 +70,9 @@ class GeckoSessionControllerTest {
     }
 
     @Test
-    fun normalizeUrlUsesAo3SearchWhenLegacyCustomTemplateIsInvalid() {
+    fun normalizeUrlUsesDefaultSearchWhenCustomTemplateIsInvalid() {
         assertEquals(
-            "https://archiveofourown.org/works/search?work_search%5Bquery%5D=hello+world",
+            "https://www.google.com/search?q=hello+world",
             GeckoSessionController.normalizeUrl(
                 input = "hello world",
                 searchUrlTemplate = "https://search.example/"

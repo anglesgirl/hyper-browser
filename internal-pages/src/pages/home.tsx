@@ -3,109 +3,85 @@ import { createRoot } from "react-dom/client";
 import "../hyper-browser";
 import "../styles.css";
 
-type RecentWork = {
+type RecentPage = {
   title?: string;
   url: string;
   visitedAt?: string;
 };
 
-function isAo3Url(value: string): boolean {
-  try {
-    const host = new URL(value).hostname.toLowerCase().replace(/\.$/, "");
-    return host === "archiveofourown.org" || host.endsWith(".archiveofourown.org") ||
-      host === "archiveofourown.gay" || host.endsWith(".archiveofourown.gay");
-  } catch {
-    return false;
-  }
+function hostLabel(value: string): string {
+  try { return new URL(value).hostname.replace(/^www\./, ""); }
+  catch { return value; }
 }
 
 function HomePage() {
-  const [query, setQuery] = useState("");
-  const [recentWorks, setRecentWorks] = useState<RecentWork[]>([]);
+  const [recentPages, setRecentPages] = useState<RecentPage[]>([]);
 
   useEffect(() => {
     let active = true;
     window.hyperBrowser.requestHomeData()
       .then((items) => {
-        if (active) setRecentWorks(items.filter((item) => isAo3Url(item.url)).slice(0, 6));
+        if (active) setRecentPages(items.slice(0, 8));
       })
       .catch(() => {
-        if (active) setRecentWorks([]);
+        if (active) setRecentPages([]);
       });
     return () => { active = false; };
   }, []);
 
-  function searchWorks(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const value = query.trim();
-    if (!value) return;
-    const params = new URLSearchParams({ "work_search[query]": value });
-    window.location.href = `https://archiveofourown.org/works/search?${params.toString()}`;
-  }
-
   return (
-    <main className="ao3-page">
-      <header className="ao3-header">
-        <div className="ao3-mark" aria-hidden="true">AO3</div>
+    <main className="home-page">
+      <header className="home-header">
+        <div className="brand-mark" aria-hidden="true">ECH</div>
         <div>
-          <p className="ao3-eyebrow">ARCHIVE OF OUR OWN</p>
-          <h1>AO3 阅读器</h1>
-          <p className="ao3-subtitle">为作品阅读、收藏与离线阅读而设计</p>
+          <p className="eyebrow">JAVBROWSER · MEDIA SNIFFER</p>
+          <h1>JavBrowser ECH</h1>
+          <p className="subtitle">Browse the web and collect playable media links.</p>
         </div>
       </header>
 
-      <form className="ao3-search" onSubmit={searchWorks}>
-        <label htmlFor="work-search">搜索 AO3 作品</label>
-        <div className="ao3-search-row">
-          <input
-            id="work-search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="输入作品名、作者或关键词"
-            autoComplete="off"
-          />
-          <button type="submit">搜索</button>
+      <section className="media-tip" aria-labelledby="media-tip-title">
+        <div className="tip-icon" aria-hidden="true">▶</div>
+        <div>
+          <h2 id="media-tip-title">Detect page media</h2>
+          <p>Open a page or start playback, then choose <strong>Detected media</strong> from the browser menu.</p>
+          <p className="tip-note">Detection covers video/audio elements, resource URLs, and media response headers. Direct audio/video files can be queued for download.</p>
         </div>
-      </form>
+      </section>
 
-      <nav className="ao3-actions" aria-label="AO3 阅读入口">
-        <a href="https://archiveofourown.org/works">浏览作品</a>
-        <a href="https://archiveofourown.org/bookmarks">AO3 收藏</a>
-        <button type="button" onClick={() => window.hyperBrowser.showBookmarks()}>本地书签</button>
-        <button type="button" onClick={() => window.hyperBrowser.showDownloads()}>已下载作品</button>
+      <nav className="home-actions" aria-label="Browser library">
+        <button type="button" onClick={() => window.hyperBrowser.showDownloads()}>Downloads</button>
+        <button type="button" onClick={() => window.hyperBrowser.showBookmarks()}>Bookmarks</button>
+        <button type="button" onClick={() => window.hyperBrowser.showHistory()}>History</button>
       </nav>
 
       <section className="recent-section" aria-labelledby="recent-title">
         <div className="section-heading">
           <div>
-            <p className="ao3-eyebrow">YOUR LIBRARY</p>
-            <h2 id="recent-title">最近阅读</h2>
+            <p className="eyebrow">YOUR BROWSER</p>
+            <h2 id="recent-title">Recently visited</h2>
           </div>
-          <button type="button" className="text-button" onClick={() => window.hyperBrowser.showHistory()}>
-            阅读记录
-          </button>
         </div>
-        {recentWorks.length > 0 ? (
+        {recentPages.length > 0 ? (
           <div className="recent-list">
-            {recentWorks.map((work) => (
-              <a className="recent-work" href={work.url} key={work.url}>
-                <span className="work-icon" aria-hidden="true">✦</span>
-                <span className="work-copy">
-                  <strong>{work.title?.trim() || "AO3 作品"}</strong>
-                  <span>{work.url.replace(/^https?:\/\/(www\.)?/, "")}</span>
+            {recentPages.map((page) => (
+              <a className="recent-page" href={page.url} key={page.url}>
+                <span className="page-icon" aria-hidden="true">↗</span>
+                <span className="page-copy">
+                  <strong>{page.title?.trim() || hostLabel(page.url)}</strong>
+                  <span>{hostLabel(page.url)}</span>
                 </span>
-                <span className="work-arrow" aria-hidden="true">›</span>
+                <span className="page-arrow" aria-hidden="true">›</span>
               </a>
             ))}
           </div>
         ) : (
-          <p className="empty-state">你打开过的 AO3 作品会显示在这里。</p>
+          <p className="empty-state">Pages you visit will appear here.</p>
         )}
       </section>
 
-      <footer className="ao3-footer">
-        <span>阅读体验由 AO3 提供内容；账号与收藏仍由 AO3 管理。</span>
-        <a href="https://archiveofourown.org/">打开 Archive of Our Own</a>
+      <footer className="home-footer">
+        <span>Media detection stays scoped to the active browser tab. Playlist manifests are identified separately from direct media files.</span>
       </footer>
     </main>
   );

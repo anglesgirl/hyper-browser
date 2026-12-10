@@ -1,6 +1,6 @@
-package com.anglesgirl.ao3reader.ui.browser
+package com.example.javbrowser.ech.ui.browser
 
-import com.anglesgirl.ao3reader.gecko.GeckoPageState
+import com.example.javbrowser.ech.gecko.GeckoPageState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse

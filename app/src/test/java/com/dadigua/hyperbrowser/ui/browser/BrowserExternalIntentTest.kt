@@ -1,4 +1,4 @@
-package com.anglesgirl.ao3reader.ui.browser
+package com.example.javbrowser.ech.ui.browser
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -30,13 +30,13 @@ class BrowserExternalIntentTest {
         assertNull(extractFirstHttpUrl(""))
     }
     @Test
-    fun ao3UrlAllowlistAcceptsOnlyAo3HostsOverHttpOrHttps() {
-        assertEquals(true, isAo3Url("https://archiveofourown.org/works/123"))
-        assertEquals(true, isAo3Url("https://www.archiveofourown.org/works/123"))
-        assertEquals(true, isAo3Url("https://archiveofourown.gay/works/123"))
-        assertEquals(false, isAo3Url("https://example.com/works/123"))
-        assertEquals(false, isAo3Url("https://archiveofourown.org.example.com/works/123"))
-        assertEquals(false, isAo3Url("javascript://archiveofourown.org/works/123"))
+    fun webUrlValidatorAcceptsAnyHttpOrHttpsHost() {
+        assertEquals(true, isHttpUrl("https://archiveofourown.org/works/123"))
+        assertEquals(true, isHttpUrl("http://example.com/works/123"))
+        assertEquals(true, isHttpUrl("https://sub.example.com/path"))
+        assertEquals(false, isHttpUrl("ftp://example.com/works/123"))
+        assertEquals(false, isHttpUrl("javascript://example.com/works/123"))
+        assertEquals(false, isHttpUrl("https:///works/123"))
     }
 
 }

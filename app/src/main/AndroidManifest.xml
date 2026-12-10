@@ -65,7 +65,7 @@
             android:documentLaunchMode="intoExisting"
             android:exported="true"
             android:resizeableActivity="true"
-            android:taskAffinity="com.anglesgirl.ao3reader.webapp"
+            android:taskAffinity="com.example.javbrowser.ech.webapp"
             android:windowSoftInputMode="stateUnspecified|adjustResize" />
 
         <activity
@@ -74,7 +74,7 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:resizeableActivity="true"
-            android:taskAffinity="com.anglesgirl.ao3reader.browser"
+            android:taskAffinity="com.example.javbrowser.ech.browser"
             android:windowSoftInputMode="stateUnspecified|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -88,10 +88,6 @@
 
                 <data android:scheme="http" />
                 <data android:scheme="https" />
-                <data android:host="archiveofourown.org" />
-                <data android:host="*.archiveofourown.org" />
-                <data android:host="archiveofourown.gay" />
-                <data android:host="*.archiveofourown.gay" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

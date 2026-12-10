@@ -1,23 +1,17 @@
-# AO3 Reader
+# JavBrowser ECH
 
-一个专为 Archive of Our Own（AO3）作品阅读设计的 Android 阅读器，包名为 `com.anglesgirl.ao3reader`。它使用 GeckoView 打开 AO3，保留 AO3 登录会话、作品与章节导航、书签、下载/离线阅读，以及随应用提供的 AO3 Translator。
+JavBrowser ECH 是从 AO3 Reader 指定代码基线派生的独立 Android GeckoView 浏览器，应用 ID 为 `com.example.javbrowser.ech`。该功能分支不修改原 AO3 Reader 应用，也不修改 `anglesgirl/javbrowser` 参考仓库。
 
-## 阅读功能
+## 网页媒体检测
 
-- 首页提供 AO3 作品搜索、作品入口、AO3 收藏、本地书签、下载作品和最近阅读。最近阅读列表只显示 AO3 域名记录。
-- 登录 Cookie 与会话由 GeckoView 保存在应用配置中；不会重置现有浏览数据。
-- 内置 AO3 Translator 扩展；内容脚本只注入 AO3 页面，并保留扩展提供的外链图片改写/代理选项。
-- 普通关键词从地址栏提交时搜索 AO3 作品；Android 外部链接入口限定为 `archiveofourown.org` 与 `archiveofourown.gay`。
-- 保留 DoH、HTTPS-Only、隐私保护、书签备份/同步等阅读相关设置。
+内置 Gecko WebExtension 被动观察 HTTP(S) 媒体响应头，并扫描页面中的 `video`、`audio`、`source` 元素和 Performance resource URLs。检测结果按标签页隔离并去重，可复制媒体地址；直链视频和音频可加入应用下载队列。下载任务会保留来源页 Referer，下载文件名尽量采用响应中的 Content-Disposition。
 
-## 已清理的无关功能
+HLS (`.m3u8`) 和 DASH (`.mpd`) 播放列表会单独显示，但当前版本不会合并播放列表分片，因此只提供复制链接，不显示直接下载按钮。原生下载器不共享 Gecko 的 HttpOnly Cookie jar，也不会继承任意自定义请求头或绕过 DRM；受登录、令牌或 DRM 保护的资源可能无法下载。媒体检测不会注入主世界脚本，也不会拦截或修改网页请求。
 
-已移除 JAV 多站搜索与采集、movy 防盗链、通用视频嗅探/播放器、内置 uBlock Origin、X 站点补丁、通用 WebApp 启动器首页、Firebase Analytics 遥测和 Chrome Companion 扩展打包。
+## 浏览器功能
 
-## 开发与验证
+首页提供最近访问、书签、历史和下载入口；地址栏使用 Google、Bing 或自定义搜索。外部 HTTP(S) 链接可以交由浏览器打开。保留项目中的 GeckoView 隐私、安全、书签同步、WebApp 和扩展管理能力。媒体列表使用 Javbrowser 参考风格的深色背景与紫色强调色 `#BB86FC`。
 
-网页内置页位于 `internal-pages/`，Android 应用位于 `app/`。通过 GitHub Actions 执行 Android 单元测试、lint 和 APK 构建；本地可运行 `pnpm --dir internal-pages typecheck` 与 `pnpm --dir internal-pages build`。此分支的 CI 构建只生成调试 APK，不代表正式发布。
+## CI 验证
 
-## 第三方组件
-
-阅读器使用 Mozilla GeckoView 和 GPL-3.0 授权的 AO3 Translator。依赖说明与许可摘要见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+GitHub Actions 执行内部页面 TypeScript 校验、同步单元测试、Android 单元测试、Lint 和 debug APK 构建。构建工件名为 `JavBrowser-ECH-debug-apk`，仅作为 Actions artifact，不更新 `main`，也不发布公开版本。

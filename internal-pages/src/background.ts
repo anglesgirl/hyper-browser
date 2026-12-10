@@ -50,6 +50,7 @@ const internalPageMessageTypes = new Set([
 const contentScriptMessageTypes = new Set([
   "reader.state",
   "reader.ready",
+  "media.detected",
 ]);
 
 let fallbackRemoteCheckTimer: ReturnType<typeof setInterval> | null = null;
@@ -91,6 +92,7 @@ function startBackground(): void {
 
   ensureRemoteSyncAlarm();
   ensureNativeCommandPort();
+  registerMediaResponseSniffer();
   syncBackground.checkRemoteChanges({ notifyPages: true }).catch((error) => console.warn("Remote sync check failed.", error));
 }
 
@@ -150,6 +152,50 @@ function ensureNativeCommandPort(): void {
   port.onDisconnect?.addListener(() => {
     setTimeout(() => ensureNativeCommandPort(), 1000);
   });
+}
+
+function registerMediaResponseSniffer(): void {
+  const extensionApi = browser as any;
+  const onHeadersReceived = extensionApi?.webRequest?.onHeadersReceived;
+  if (!onHeadersReceived?.addListener) {
+    console.warn("Media response observation is unavailable; page-based detection remains enabled.");
+    return;
+  }
+
+  onHeadersReceived.addListener((details: any) => {
+    if (typeof details?.url !== "string" || !/^https?:\/\//i.test(details.url) ||
+        typeof details.tabId !== "number" || details.tabId < 0) return;
+    const headers = Array.isArray(details.responseHeaders) ? details.responseHeaders : [];
+    const header = (name: string): string => {
+      const item = headers.find((entry: any) => typeof entry?.name === "string" && entry.name.toLowerCase() === name);
+      return typeof item?.value === "string" ? item.value : "";
+    };
+    const mimeType = header("content-type");
+    const contentDisposition = header("content-disposition");
+    const lower = details.url.toLowerCase();
+    const contentType = mimeType.toLowerCase();
+    if (contentType.split(";")[0].trim() === "video/mp2t" ||
+        /\.(m4s|cmfv|cmfa|ts|m2ts)(?:[?#]|$)/i.test(lower)) return;
+    const appearsMedia = contentType.startsWith("video/") || contentType.startsWith("audio/") ||
+      contentType.includes("mpegurl") || contentType.includes("dash+xml") ||
+      /\.(mp4|m4v|mov|webm|mkv|avi|3gp|wmv|flv|mp3|m4a|aac|ogg|oga|opus|wav|flac|wma|m3u8|mpd)(?:[?#]|$)/i.test(lower) ||
+      /filename\*?=.*\.(mp4|m4v|mov|webm|mkv|avi|3gp|mp3|m4a|aac|ogg|wav|flac|m3u8|mpd)/i.test(contentDisposition);
+    if (!appearsMedia) return;
+
+    const parsedLength = Number(header("content-length"));
+    const candidate = {
+      url: details.url,
+      mimeType,
+      contentDisposition,
+      sizeBytes: Number.isFinite(parsedLength) && parsedLength > 0 ? parsedLength : -1,
+      pageUrl: typeof details.documentUrl === "string" ? details.documentUrl : "",
+    };
+    void Promise.resolve(extensionApi.tabs?.sendMessage?.(details.tabId, {
+      target: "hyper.media.sniffer",
+      type: "response",
+      candidate,
+    }, { frameId: details.frameId })).catch(() => undefined);
+  }, { urls: ["<all_urls>"] }, ["responseHeaders"]);
 }
 
 function ensureRemoteSyncAlarm(): void {

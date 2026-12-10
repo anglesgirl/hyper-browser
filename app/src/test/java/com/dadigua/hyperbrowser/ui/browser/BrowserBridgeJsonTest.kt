@@ -1,7 +1,7 @@
-package com.anglesgirl.ao3reader.ui.browser
+package com.example.javbrowser.ech.ui.browser
 
-import com.anglesgirl.ao3reader.browser.BrowserSettings
-import com.anglesgirl.ao3reader.update.UpdateDownloadState
+import com.example.javbrowser.ech.browser.BrowserSettings
+import com.example.javbrowser.ech.update.UpdateDownloadState
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals

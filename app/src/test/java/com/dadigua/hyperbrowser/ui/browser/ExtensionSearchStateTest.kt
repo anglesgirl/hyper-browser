@@ -1,7 +1,7 @@
-package com.anglesgirl.ao3reader.ui.browser
+package com.example.javbrowser.ech.ui.browser
 
-import com.anglesgirl.ao3reader.data.InstalledExtensionState
-import com.anglesgirl.ao3reader.extensions.AmoAddonListing
+import com.example.javbrowser.ech.data.InstalledExtensionState
+import com.example.javbrowser.ech.extensions.AmoAddonListing
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

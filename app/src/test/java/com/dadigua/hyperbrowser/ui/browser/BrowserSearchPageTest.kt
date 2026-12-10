@@ -1,8 +1,8 @@
-package com.anglesgirl.ao3reader.ui.browser
+package com.example.javbrowser.ech.ui.browser
 
-import com.anglesgirl.ao3reader.browser.BrowserBookmark
-import com.anglesgirl.ao3reader.browser.BrowserHistoryEntry
-import com.anglesgirl.ao3reader.data.WebAppDefinition
+import com.example.javbrowser.ech.browser.BrowserBookmark
+import com.example.javbrowser.ech.browser.BrowserHistoryEntry
+import com.example.javbrowser.ech.data.WebAppDefinition
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,7 +23,7 @@ class BrowserSearchPageTest {
     }
 
     @Test
-    fun onlyAo3BookmarksAndHistoryAreSuggested() {
+    fun bookmarksAndHistoryFromAnyWebsiteAreSuggested() {
         val suggestions = buildBrowserSearchSuggestions(
             queryText = "work",
             history = listOf(
@@ -39,8 +39,9 @@ class BrowserSearchPageTest {
             webAppSource = "WebApp",
             historySource = "History"
         )
-        assertEquals(2, suggestions.size)
-        assertTrue(suggestions.all { isAo3Url(it.url) })
+        assertEquals(3, suggestions.size)
+        assertTrue(suggestions.any { it.url == "https://docs.example/work" })
+        assertTrue(suggestions.any { it.kind == BrowserSearchSuggestionKind.History })
         assertEquals(BrowserSearchSuggestionKind.Bookmark, suggestions.first().kind)
         assertEquals(BrowserSearchSuggestionKind.History, suggestions.last().kind)
     }

@@ -1,7 +1,7 @@
-package com.anglesgirl.ao3reader.ui.browser
+package com.example.javbrowser.ech.ui.browser
 
-import com.anglesgirl.ao3reader.browser.BrowserDownloadEntry
-import com.anglesgirl.ao3reader.browser.DownloadStatus
+import com.example.javbrowser.ech.browser.BrowserDownloadEntry
+import com.example.javbrowser.ech.browser.DownloadStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

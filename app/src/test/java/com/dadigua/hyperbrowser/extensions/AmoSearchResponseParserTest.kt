@@ -1,6 +1,6 @@
 package com.dadigua.hyperbrowser.extensions
 
-import com.anglesgirl.ao3reader.extensions.parseAmoSearchResponse
+import com.example.javbrowser.ech.extensions.parseAmoSearchResponse
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

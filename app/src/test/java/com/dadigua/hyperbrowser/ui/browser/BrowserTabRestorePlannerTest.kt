@@ -1,7 +1,7 @@
-package com.anglesgirl.ao3reader.ui.browser
+package com.example.javbrowser.ech.ui.browser
 
-import com.anglesgirl.ao3reader.browser.SavedBrowserTab
-import com.anglesgirl.ao3reader.browser.SavedBrowserTabs
+import com.example.javbrowser.ech.browser.SavedBrowserTab
+import com.example.javbrowser.ech.browser.SavedBrowserTabs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

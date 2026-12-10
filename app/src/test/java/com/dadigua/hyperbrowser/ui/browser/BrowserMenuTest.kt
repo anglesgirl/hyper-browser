@@ -1,4 +1,4 @@
-package com.anglesgirl.ao3reader.ui.browser
+package com.example.javbrowser.ech.ui.browser
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

@@ -14,11 +14,11 @@ fun pnpmCommand(vararg args: String): List<String> {
 }
 
 android {
-    namespace = "com.anglesgirl.ao3reader"
+    namespace = "com.example.javbrowser.ech"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.anglesgirl.ao3reader"
+        applicationId = "com.example.javbrowser.ech"
         minSdk = 26
         targetSdk = 36
         // versionCode 按构建时间递增，确保每次 CI 构建都能被旧版检测到更新

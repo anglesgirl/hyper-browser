@@ -1,6 +1,6 @@
-package com.anglesgirl.ao3reader.ui.browser
+package com.example.javbrowser.ech.ui.browser
 
-import com.anglesgirl.ao3reader.browser.BrowserHistoryEntry
+import com.example.javbrowser.ech.browser.BrowserHistoryEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
