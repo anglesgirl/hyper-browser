@@ -63,6 +63,8 @@ import com.example.javbrowser.ech.browser.DownloadStore
 import com.example.javbrowser.ech.browser.mediaCandidateFromPayload
 import com.example.javbrowser.ech.browser.mergeMediaCandidate
 import com.example.javbrowser.ech.browser.FaviconRepository
+import com.example.javbrowser.ech.catalog.SalesRankingRepository
+import com.example.javbrowser.ech.catalog.UnifiedCatalogSearch
 import com.example.javbrowser.ech.backup.BrowserBackupManager
 import com.example.javbrowser.ech.backup.BrowserBackupImportPreview
 import com.example.javbrowser.ech.backup.previewBrowserBackupImport
@@ -118,6 +120,7 @@ import org.mozilla.geckoview.WebNotification
 import java.util.UUID
 
 private const val BROWSER_ACTIVITY_TAG = "BrowserActivity"
+private const val CAT_CATCH_EXTENSION_GUID = "xifangczy@gmail.com"
 private const val WEB_DAV_SYNC_CLIENT_VERSION = "3"
 private const val TAB_CLOSE_UNDO_TIMEOUT_MS = 5_000L
 
@@ -781,6 +784,40 @@ private fun BrowserScreen(
             "data.launcherLayout" -> okData(
                 JSONObject().put("layout", profileStore.loadLauncherLayout() ?: JSONObject.NULL)
             )
+            "catalog.sites" -> okData(UnifiedCatalogSearch.sitesJson())
+            "catalog.search" -> {
+                val result = GeckoResult<Any>()
+                scope.launch {
+                    val response = runCatching {
+                        okData(UnifiedCatalogSearch.search(payload.optString("query")))
+                    }.getOrElse { throwable ->
+                        JSONObject().put("ok", false).put("error", throwable.message ?: "搜索失败，请稍后重试")
+                    }
+                    completeBridgeResult(result, response)
+                }
+                return result
+            }
+            "catalog.rankings" -> {
+                val result = GeckoResult<Any>()
+                scope.launch {
+                    val response = runCatching {
+                        okData(SalesRankingRepository(context).load(payload.optString("forceRefresh") == "true"))
+                    }.getOrElse { throwable ->
+                        JSONObject().put("ok", false).put("error", throwable.message ?: "排行榜加载失败")
+                    }
+                    completeBridgeResult(result, response)
+                }
+                return result
+            }
+            "catcatch.state" -> {
+                val installed = app.extensions.observeInstalled().value.firstOrNull { it.guid == CAT_CATCH_EXTENSION_GUID }
+                okData(
+                    JSONObject()
+                        .put("installed", installed != null)
+                        .put("enabled", installed?.enabled == true)
+                        .put("version", installed?.version ?: "")
+                )
+            }
             "settings.searchEngine.update" -> {
                 profileStore.updateSearchEngine(
                     searchEngineId = payload.optString("searchEngineId"),
@@ -974,6 +1011,10 @@ private fun BrowserScreen(
             }
             "panel.downloads" -> {
                 pendingHyperCommand = HyperCommand.Panel.Downloads
+                ok()
+            }
+            "panel.media" -> {
+                pendingHyperCommand = HyperCommand.Panel.Media
                 ok()
             }
             "media.detected" -> {
@@ -1924,6 +1965,7 @@ private fun BrowserScreen(
             }
             HyperCommand.Panel.Extensions -> showPanel(BrowserPanel.Extensions)
             HyperCommand.Panel.Downloads -> showPanel(BrowserPanel.Downloads)
+            HyperCommand.Panel.Media -> showPanel(BrowserPanel.Media)
         }
         pendingHyperCommand = null
     }

@@ -94,6 +94,7 @@ dependencies {
     implementation("androidx.media:media:1.7.0")
     implementation("com.caverock:androidsvg-aar:1.4")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.jsoup:jsoup:1.17.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.mozilla.geckoview:geckoview:151.0.20260525130955")
 

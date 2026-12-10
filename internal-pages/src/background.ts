@@ -17,6 +17,10 @@ const internalPageMessageTypes = new Set([
   "data.apps",
   "data.settings",
   "data.launcherLayout",
+  "catalog.sites",
+  "catalog.search",
+  "catalog.rankings",
+  "catcatch.state",
   "launcher.layout.save",
   "settings.searchEngine.update",
   "settings.toolbarPosition.update",
@@ -45,6 +49,8 @@ const internalPageMessageTypes = new Set([
   "apps.pin",
   "apps.icon.choose",
   "panel.extensions",
+  "panel.downloads",
+  "panel.media",
 ]);
 
 const contentScriptMessageTypes = new Set([

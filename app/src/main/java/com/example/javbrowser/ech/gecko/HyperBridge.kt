@@ -25,6 +25,10 @@ object HyperBridge {
         "data.apps",
         "data.settings",
         "data.launcherLayout",
+        "catalog.sites",
+        "catalog.search",
+        "catalog.rankings",
+        "catcatch.state",
         "settings.searchEngine.update",
         "settings.toolbarPosition.update",
         "settings.websiteDisplayMode.update",
@@ -53,7 +57,8 @@ object HyperBridge {
         "apps.pin",
         "apps.icon.choose",
         "panel.extensions",
-        "panel.downloads"
+        "panel.downloads",
+        "panel.media"
     )
     private val CONTENT_SCRIPT_MESSAGE_TYPES = setOf(
         "pullRefresh.touch",

@@ -24,6 +24,57 @@ type HistoryItem = {
   iconDataUrl?: string | null;
 };
 
+type CatalogSite = { id: string; name: string; homeUrl: string };
+type CatalogSearchItem = { title: string; url: string; coverUrl: string | null; code: string | null; tags: string[] };
+type CatalogSiteResult = {
+  id: string;
+  name: string;
+  searchUrl: string;
+  status: "results" | "empty" | "action" | "unknown" | "failed";
+  message: string;
+  items: CatalogSearchItem[];
+};
+type CatalogSearchResponse = {
+  query: string;
+  normalizedQuery: string;
+  mode: "keyword" | "code";
+  results: CatalogSiteResult[];
+};
+type SalesRankingItem = {
+  rank: number | null;
+  title: string;
+  actress: string;
+  code: string;
+  maker: string;
+  detail: string;
+  imageUrl: string;
+  linkUrl: string;
+};
+type SalesRankingSection = {
+  id: string;
+  title: string;
+  category: "ONLINE" | "PHYSICAL";
+  period: string;
+  note: string;
+  sourceUrl: string;
+  cachedAt?: number;
+  error: string;
+  items: SalesRankingItem[];
+};
+type SalesRankingResponse = {
+  sections: SalesRankingSection[];
+  updatedAt: number;
+  fromCache: boolean;
+  successCount: number;
+  sourceCount: number;
+  warning?: string;
+};
+type CatCatchState = {
+  installed: boolean;
+  enabled: boolean;
+  version: string;
+};
+
 type WebAppItem = {
   id: string;
   name: string;
@@ -123,6 +174,10 @@ type HyperBridgeMessageType =
   | "data.apps"
   | "data.settings"
   | "data.launcherLayout"
+  | "catalog.sites"
+  | "catalog.search"
+  | "catalog.rankings"
+  | "catcatch.state"
   | "launcher.layout.save"
   | "settings.searchEngine.update"
   | "settings.toolbarPosition.update"
@@ -152,7 +207,8 @@ type HyperBridgeMessageType =
   | "apps.pin"
   | "apps.icon.choose"
   | "panel.extensions"
-  | "panel.downloads";
+  | "panel.downloads"
+  | "panel.media";
 
 type BridgePayload = Record<string, string>;
 
@@ -202,6 +258,11 @@ type HyperBrowserApi = {
   showSettings(): void;
   showExtensions(): void;
   showDownloads(): void;
+  showDetectedMedia(): void;
+  requestCatCatchState(): Promise<CatCatchState>;
+  requestCatalogSites(): Promise<CatalogSite[]>;
+  searchCatalog(query: string): Promise<CatalogSearchResponse>;
+  requestSalesRankings(forceRefresh?: boolean): Promise<SalesRankingResponse>;
   requestHomeData(): Promise<HistoryItem[]>;
   requestAppsData(): Promise<WebAppItem[]>;
   requestSettingsData(): Promise<BrowserSettings>;
@@ -308,6 +369,21 @@ window.hyperBrowser = {
   },
   showDownloads() {
     command("panel.downloads");
+  },
+  showDetectedMedia() {
+    command("panel.media");
+  },
+  requestCatCatchState() {
+    return requestObject<CatCatchState>("catcatch.state");
+  },
+  requestCatalogSites() {
+    return requestObject<{ sites?: CatalogSite[] }>("catalog.sites").then((result) => result.sites || []);
+  },
+  searchCatalog(query) {
+    return requestObject<CatalogSearchResponse>("catalog.search", { query });
+  },
+  requestSalesRankings(forceRefresh = false) {
+    return requestObject<SalesRankingResponse>("catalog.rankings", { forceRefresh: forceRefresh ? "true" : "false" });
   },
   requestHomeData() {
     return requestData<HistoryItem>("data.home");

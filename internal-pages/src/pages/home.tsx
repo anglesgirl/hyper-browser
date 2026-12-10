@@ -1,87 +1,373 @@
-import React, { useEffect, useState } from "react";
+import React, { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../hyper-browser";
 import "../styles.css";
 
-type RecentPage = {
-  title?: string;
-  url: string;
-  visitedAt?: string;
+type RecentPage = { title?: string; url: string; visitedAt?: string };
+type CatalogSite = { id: string; name: string; homeUrl: string };
+type SearchItem = { title: string; url: string; coverUrl: string | null; code: string | null; tags: string[] };
+type SiteResult = {
+  id: string;
+  name: string;
+  searchUrl: string;
+  status: "results" | "empty" | "action" | "unknown" | "failed";
+  message: string;
+  items: SearchItem[];
 };
+type SearchResponse = { query: string; normalizedQuery: string; mode: "keyword" | "code"; results: SiteResult[] };
+type RankingItem = {
+  rank: number | null;
+  title: string;
+  actress: string;
+  code: string;
+  maker: string;
+  detail: string;
+  imageUrl: string;
+  linkUrl: string;
+};
+type RankingSection = {
+  id: string;
+  title: string;
+  category: "ONLINE" | "PHYSICAL";
+  period: string;
+  note: string;
+  sourceUrl: string;
+  cachedAt?: number;
+  error: string;
+  items: RankingItem[];
+};
+type Rankings = {
+  sections: RankingSection[];
+  updatedAt: number;
+  fromCache: boolean;
+  successCount: number;
+  sourceCount: number;
+  warning?: string;
+};
+type CatCatchState = { installed: boolean; enabled: boolean; version: string };
+type Page = "home" | "search" | "rankings";
+type RankingFilter = "ALL" | "ONLINE" | "PHYSICAL";
 
 function hostLabel(value: string): string {
   try { return new URL(value).hostname.replace(/^www\./, ""); }
   catch { return value; }
 }
 
+function statusLabel(status: SiteResult["status"]): string {
+  switch (status) {
+    case "results": return "已取得";
+    case "empty": return "原站无结果";
+    case "action": return "需要验证/登录";
+    case "unknown": return "结构未识别";
+    case "failed": return "连接失败";
+  }
+}
+
 function HomePage() {
   const [recentPages, setRecentPages] = useState<RecentPage[]>([]);
+  const [sites, setSites] = useState<CatalogSite[]>([]);
+  const [sitesLoading, setSitesLoading] = useState(true);
+  const [catCatch, setCatCatch] = useState<CatCatchState | null>(null);
+  const [page, setPage] = useState<Page>("home");
+  const [query, setQuery] = useState("");
+  const searchRequestId = useRef(0);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  const [searchResponse, setSearchResponse] = useState<SearchResponse | null>(null);
+  const [rankings, setRankings] = useState<Rankings | null>(null);
+  const [rankingLoading, setRankingLoading] = useState(false);
+  const [rankingError, setRankingError] = useState("");
+  const [rankingFilter, setRankingFilter] = useState<RankingFilter>("ALL");
 
   useEffect(() => {
     let active = true;
-    window.hyperBrowser.requestHomeData()
-      .then((items) => {
-        if (active) setRecentPages(items.slice(0, 8));
-      })
-      .catch(() => {
-        if (active) setRecentPages([]);
-      });
+    void window.hyperBrowser.requestHomeData().then((items) => {
+      if (active) setRecentPages(items.slice(0, 5));
+    }).catch(() => {
+      if (active) setRecentPages([]);
+    });
+    void window.hyperBrowser.requestCatalogSites().then((items) => {
+      if (active) {
+        setSites(items);
+        setSitesLoading(false);
+      }
+    }).catch(() => {
+      if (active) {
+        setSites([]);
+        setSitesLoading(false);
+      }
+    });
+    void window.hyperBrowser.requestCatCatchState().then((state) => {
+      if (active) setCatCatch(state);
+    }).catch(() => {
+      if (active) setCatCatch(null);
+    });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (page !== "rankings" || rankings) return;
+    let active = true;
+    setRankingLoading(true);
+    setRankingError("");
+    void window.hyperBrowser.requestSalesRankings().then((result) => {
+      if (active) setRankings(result);
+    }).catch((error: unknown) => {
+      if (active) setRankingError(error instanceof Error ? error.message : "排行榜加载失败");
+    }).finally(() => {
+      if (active) setRankingLoading(false);
+    });
+    return () => { active = false; };
+  }, [page, rankings]);
+
+  const visibleRankings = useMemo(() => {
+    const sections = rankings?.sections || [];
+    return rankingFilter === "ALL" ? sections : sections.filter((section) => section.category === rankingFilter);
+  }, [rankings, rankingFilter]);
+
+  async function submitSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const requestId = ++searchRequestId.current;
+    const text = query.trim();
+    if (!text) {
+      setSearching(false);
+      setSearchResponse(null);
+      setSearchError("请输入片名关键词或番号。");
+      setPage("search");
+      return;
+    }
+    setPage("search");
+    setSearching(true);
+    setSearchError("");
+    setSearchResponse(null);
+    try {
+      const result = await window.hyperBrowser.searchCatalog(text);
+      if (requestId === searchRequestId.current) setSearchResponse(result);
+    } catch (error) {
+      if (requestId === searchRequestId.current) {
+        setSearchError(error instanceof Error ? error.message : "综合搜索暂时失败，请检查网络后重试。");
+      }
+    } finally {
+      if (requestId === searchRequestId.current) setSearching(false);
+    }
+  }
+
+  async function refreshRankings(forceRefresh: boolean) {
+    setRankingLoading(true);
+    setRankingError("");
+    try {
+      const result = await window.hyperBrowser.requestSalesRankings(forceRefresh);
+      setRankings(result);
+    } catch (error) {
+      setRankingError(error instanceof Error ? error.message : "排行榜加载失败，请稍后重试。");
+    } finally {
+      setRankingLoading(false);
+    }
+  }
 
   return (
     <main className="home-page">
       <header className="home-header">
-        <div className="brand-mark" aria-hidden="true">ECH</div>
-        <div>
-          <p className="eyebrow">JAVBROWSER · MEDIA SNIFFER</p>
-          <h1>JavBrowser ECH</h1>
-          <p className="subtitle">Browse the web and collect playable media links.</p>
+        <div className="brand-block">
+          <div className="brand-mark" aria-hidden="true">J</div>
+          <div className="brand-copy">
+            <p className="eyebrow">JAVBROWSER · ECH</p>
+            <h1>JavBrowser</h1>
+          </div>
         </div>
+        <nav className="icon-toolbar" aria-label="浏览器快捷入口">
+          <button type="button" aria-label="书签" title="书签" onClick={() => window.hyperBrowser.showBookmarks()}><span>▣</span></button>
+          <button type="button" aria-label="历史" title="历史" onClick={() => window.hyperBrowser.showHistory()}><span>◷</span></button>
+          <button type="button" aria-label="下载" title="下载" onClick={() => window.hyperBrowser.showDownloads()}><span>↓</span></button>
+          <button type="button" aria-label="已嗅探媒体" title="已嗅探媒体" onClick={() => window.hyperBrowser.showDetectedMedia()}><span>◉</span></button>
+          <button type="button" aria-label="扩展" title="扩展" onClick={() => window.hyperBrowser.showExtensions()}><span>◇</span></button>
+        </nav>
       </header>
 
-      <section className="media-tip" aria-labelledby="media-tip-title">
-        <div className="tip-icon" aria-hidden="true">▶</div>
-        <div>
-          <h2 id="media-tip-title">Detect page media</h2>
-          <p>Open a page or start playback, then choose <strong>Detected media</strong> from the browser menu.</p>
-          <p className="tip-note">Detection covers video/audio elements, resource URLs, and media response headers. Direct audio/video files can be queued for download.</p>
-        </div>
-      </section>
+      <form className="catalog-search" onSubmit={submitSearch} role="search">
+        <span className="search-symbol" aria-hidden="true">⌕</span>
+        <input
+          aria-label="搜索片名或番号"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="搜索片名 / 番号"
+          autoComplete="off"
+          spellCheck={false}
+        />
+        {query && <button className="clear-search" type="button" aria-label="清除" onClick={() => setQuery("")}>×</button>}
+        <button className="search-submit" type="submit" disabled={searching}>{searching ? "搜索中" : "搜索"}</button>
+      </form>
+      <p className="search-hint">综合搜索覆盖 14 个原版站点；番号会优先按精确番号匹配。</p>
 
-      <nav className="home-actions" aria-label="Browser library">
-        <button type="button" onClick={() => window.hyperBrowser.showDownloads()}>Downloads</button>
-        <button type="button" onClick={() => window.hyperBrowser.showBookmarks()}>Bookmarks</button>
-        <button type="button" onClick={() => window.hyperBrowser.showHistory()}>History</button>
-      </nav>
+      {page === "home" && (
+        <>
+          <section className="quick-nav" aria-label="JavBrowser 功能导航">
+            <button type="button" className="quick-card ranking-link" onClick={() => setPage("rankings")}>
+              <span className="quick-icon">榜</span><span><strong>销售排行榜</strong><small>6 个线上与实体来源</small></span><span className="quick-arrow">›</span>
+            </button>
+            <a className="quick-card" href="https://javtrailers.com/ja/videos">
+              <span className="quick-icon">新</span><span><strong>JavTrailers 新着</strong><small>原站列表 · 日期筛选尚未迁移</small></span><span className="quick-arrow">↗</span>
+            </a>
+          </section>
 
-      <section className="recent-section" aria-labelledby="recent-title">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">YOUR BROWSER</p>
-            <h2 id="recent-title">Recently visited</h2>
-          </div>
-        </div>
-        {recentPages.length > 0 ? (
-          <div className="recent-list">
-            {recentPages.map((page) => (
-              <a className="recent-page" href={page.url} key={page.url}>
-                <span className="page-icon" aria-hidden="true">↗</span>
-                <span className="page-copy">
-                  <strong>{page.title?.trim() || hostLabel(page.url)}</strong>
-                  <span>{hostLabel(page.url)}</span>
+          <section className="sniffer-card" aria-labelledby="sniffer-title">
+            <div className="sniffer-symbol" aria-hidden="true">CC</div>
+            <div className="sniffer-main">
+              <div className="sniffer-heading">
+                <div><p className="eyebrow">BROWSER MEDIA TOOL</p><h2 id="sniffer-title">猫抓 · 媒体嗅探</h2></div>
+                <span className={`extension-state ${catCatch?.enabled ? "is-ready" : "is-warning"}`}>
+                  {catCatch === null ? "检查中" : catCatch.enabled ? `已启用${catCatch.version ? ` · v${catCatch.version}` : ""}` : catCatch.installed ? "已安装但停用" : "未检测到扩展"}
                 </span>
-                <span className="page-arrow" aria-hidden="true">›</span>
-              </a>
-            ))}
+              </div>
+              <p>进入视频网页并开始播放后，从浏览器扩展菜单打开猫抓；已检测到的视频/音频可在媒体面板复制或加入下载队列。</p>
+              <div className="sniffer-actions">
+                <button type="button" className="primary-button" onClick={() => window.hyperBrowser.showExtensions()}>打开扩展面板</button>
+                <button type="button" className="secondary-button" onClick={() => window.hyperBrowser.showDetectedMedia()}>已嗅探媒体</button>
+                <button type="button" className="text-button" onClick={() => window.hyperBrowser.showDownloads()}>下载队列</button>
+              </div>
+            </div>
+          </section>
+
+          <section className="sites-section" aria-labelledby="sites-title">
+            <div className="section-heading">
+              <div><p className="eyebrow">QUICK ACCESS</p><h2 id="sites-title">多站点入口</h2></div>
+              <span className="section-count">{sitesLoading ? "加载中" : sites.length ? `${sites.length} 个站点` : "目录不可用"}</span>
+            </div>
+            <div className="site-grid">
+              {sites.map((site, index) => (
+                <a className="site-tile" href={site.homeUrl} key={site.id}>
+                  <span className="site-index">{String(index + 1).padStart(2, "0")}</span>
+                  <strong>{site.name}</strong>
+                  <small>{hostLabel(site.homeUrl)}</small>
+                </a>
+              ))}
+              {sites.length === 0 && <p className="empty-state">站点目录暂时不可用；可重启应用后重试。</p>}
+            </div>
+          </section>
+
+          <section className="recent-section" aria-labelledby="recent-title">
+            <div className="section-heading">
+              <div><p className="eyebrow">YOUR BROWSER</p><h2 id="recent-title">最近访问</h2></div>
+              <button className="text-button" type="button" onClick={() => window.hyperBrowser.showHistory()}>全部历史 ›</button>
+            </div>
+            {recentPages.length > 0 ? (
+              <div className="recent-list">
+                {recentPages.map((item) => (
+                  <a className="recent-page" href={item.url} key={item.url}>
+                    <span className="page-icon" aria-hidden="true">↗</span>
+                    <span className="page-copy"><strong>{item.title?.trim() || hostLabel(item.url)}</strong><span>{hostLabel(item.url)}</span></span>
+                    <span className="page-arrow" aria-hidden="true">›</span>
+                  </a>
+                ))}
+              </div>
+            ) : <p className="empty-state compact-empty">访问过的网站会显示在这里。</p>}
+          </section>
+        </>
+      )}
+
+      {page === "search" && (
+        <section className="results-section" aria-labelledby="results-title">
+          <div className="section-heading results-heading">
+            <div><p className="eyebrow">UNIFIED SEARCH</p><h2 id="results-title">{searchResponse ? `“${searchResponse.query}” 搜索结果` : "综合搜索"}</h2></div>
+            <button className="text-button" type="button" onClick={() => { setPage("home"); setSearchError(""); }}>返回首页</button>
           </div>
-        ) : (
-          <p className="empty-state">Pages you visit will appear here.</p>
-        )}
-      </section>
+          {searching && <div className="loading-state"><span className="loading-dot" />正在并行查询 14 个站点，部分网站可能需要验证…</div>}
+          {searchError && <p className="error-state">{searchError}</p>}
+          {searchResponse && (
+            <>
+              <p className="result-summary">{searchResponse.mode === "code" ? "番号优先匹配" : "关键词搜索"} · 共检查 {searchResponse.results.length} 个站点</p>
+              <div className="site-results">
+                {searchResponse.results.map((result, index) => (
+                  <details className={`site-result status-${result.status}`} key={result.id} open={result.status === "results" && index < 3}>
+                    <summary>
+                      <span className="result-site-name">{result.name}</span>
+                      <span className={`status-pill status-pill-${result.status}`}>{statusLabel(result.status)}{result.items.length > 0 ? ` · ${result.items.length}` : ""}</span>
+                      <span className="result-chevron">›</span>
+                    </summary>
+                    <div className="site-result-body">
+                      <div className="result-diagnostic"><span>{result.message}</span><a href={result.searchUrl}>打开原站搜索 ↗</a></div>
+                      {result.items.length > 0 && (
+                        <div className="search-item-list">
+                          {result.items.map((item) => (
+                            <a className="search-item" href={item.url} key={item.url}>
+                              {item.coverUrl && <img src={item.coverUrl} alt="" loading="lazy" onError={(event) => { event.currentTarget.style.display = "none"; }} />}
+                              <span className="search-item-copy">
+                                <strong>{item.title}</strong>
+                                {item.code && <small className="item-code">{item.code}</small>}
+                                {item.tags.length > 0 && <span className="item-tags">{item.tags.map((tag) => <small key={tag}>{tag}</small>)}</span>}
+                                <small className="item-host">{hostLabel(item.url)}</small>
+                              </span>
+                              <span className="page-arrow">›</span>
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </details>
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {page === "rankings" && (
+        <section className="rankings-section" aria-labelledby="rankings-title">
+          <div className="section-heading results-heading">
+            <div><p className="eyebrow">SALES RANKING</p><h2 id="rankings-title">销售排行榜</h2></div>
+            <button className="text-button" type="button" onClick={() => setPage("home")}>返回首页</button>
+          </div>
+          <div className="ranking-toolbar">
+            <div className="filter-tabs" role="group" aria-label="排行榜分类">
+              <button type="button" className={rankingFilter === "ALL" ? "selected" : ""} onClick={() => setRankingFilter("ALL")}>全部</button>
+              <button type="button" className={rankingFilter === "ONLINE" ? "selected" : ""} onClick={() => setRankingFilter("ONLINE")}>线上</button>
+              <button type="button" className={rankingFilter === "PHYSICAL" ? "selected" : ""} onClick={() => setRankingFilter("PHYSICAL")}>实体店</button>
+            </div>
+            <button className="refresh-button" type="button" disabled={rankingLoading} onClick={() => void refreshRankings(true)}>{rankingLoading ? "更新中…" : "↻ 刷新"}</button>
+          </div>
+          {rankings && <p className="ranking-updated">{rankings.fromCache ? "使用缓存" : "已更新"} · {rankings.successCount}/{rankings.sourceCount} 个来源 · {new Date(rankings.updatedAt).toLocaleString()}</p>}
+          {rankings?.warning && <p className="warning-state">{rankings.warning}</p>}
+          {rankingLoading && !rankings && <div className="loading-state"><span className="loading-dot" />正在读取六个排行榜来源…</div>}
+          {rankingError && <p className="error-state">{rankingError}<button type="button" onClick={() => void refreshRankings(true)}>重试</button></p>}
+          <div className="ranking-sources">
+            {visibleRankings.map((section) => (
+              <details className="ranking-source" key={section.id} open={section.items.length > 0}>
+                <summary>
+                  <span className={`category-mark ${section.category === "ONLINE" ? "online" : "physical"}`}>{section.category === "ONLINE" ? "网" : "店"}</span>
+                  <span className="ranking-source-copy"><strong>{section.title}</strong><small>{section.period} · {section.items.length ? `${section.items.length} 条${section.error ? " · 缓存" : ""}` : section.error ? "抓取失败" : "暂无条目"}</small></span>
+                  <span className="result-chevron">›</span>
+                </summary>
+                <div className="ranking-source-body">
+                  <p className="source-note">{section.note}</p>
+                  {section.error && <p className="source-error">来源读取失败：{section.error}{section.cachedAt ? `；显示上次可用数据（${new Date(section.cachedAt).toLocaleString()}）` : "；该来源暂无可用缓存"}</p>}
+                  {section.items.length > 0 && (
+                    <div className="ranking-item-list">
+                      {section.items.map((item, index) => (
+                        <a className="ranking-item" href={item.linkUrl || section.sourceUrl} key={`${section.id}-${item.rank ?? index}-${item.code || item.title}`}>
+                          <span className="rank-number">{item.rank ?? index + 1}</span>
+                          {item.imageUrl && <img src={item.imageUrl} alt="" loading="lazy" onError={(event) => { event.currentTarget.style.display = "none"; }} />}
+                          <span className="ranking-item-copy">
+                            <strong>{item.title || "未命名条目"}</strong>
+                            {item.code && <small className="item-code">{item.code}</small>}
+                            {(item.actress || item.maker) && <small>{[item.actress, item.maker].filter(Boolean).join(" · ")}</small>}
+                            {item.detail && <small>{item.detail}</small>}
+                          </span>
+                          <span className="page-arrow">›</span>
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                  <a className="source-link" href={section.sourceUrl}>查看来源页面 ↗</a>
+                </div>
+              </details>
+            ))}
+            {rankings && visibleRankings.length === 0 && <p className="empty-state">这个分类暂无来源。</p>}
+          </div>
+        </section>
+      )}
 
       <footer className="home-footer">
-        <span>Media detection stays scoped to the active browser tab. Playlist manifests are identified separately from direct media files.</span>
+        <span>搜索结果直接来自各站首屏；“页面结构未识别”与“原站明确无结果”会分开标记。</span>
       </footer>
     </main>
   );
@@ -92,3 +378,4 @@ createRoot(document.getElementById("root")!).render(
     <HomePage />
   </React.StrictMode>,
 );
+type CatCatchState = { installed: boolean; enabled: boolean; version: string };
