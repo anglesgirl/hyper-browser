@@ -122,6 +122,13 @@ jobs:
           set -euo pipefail
           apk="$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
           test -n "$apk"
+          echo "APK: $apk"
+          echo "Source locale files:"
+          find app/src/main/assets/cat-catch/_locales -type f -print | sort || true
+          echo "Merged locale files:"
+          find app/build/intermediates/assets -type f -path '*/cat-catch/_locales/*' -print 2>/dev/null | sort || true
+          echo "APK Cat Catch locale entries:"
+          unzip -l "$apk" | grep 'assets/cat-catch/_locales/' || true
           python3 - "$apk" <<'PY'
           import json
           import sys
