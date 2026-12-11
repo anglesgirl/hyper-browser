@@ -4,18 +4,17 @@
   const SESSION_COMMAND_TARGET = "hyper.internal.sessionCommand";
   const NATIVE_APP = "hyperBrowserCatalog";
   const MAX_HTML_CHARS = 2_000_000;
+  const MAX_CONNECT_ATTEMPTS = 7;
+  const CONNECT_RETRY_DELAYS_MS = [100, 200, 400, 800, 1200, 1600];
   const runtime = globalThis.browser?.runtime;
   if (!runtime?.connectNative) return;
 
   let port;
-  try {
-    port = runtime.connectNative(NATIVE_APP);
-  } catch {
-    return;
-  }
-  if (!port) return;
+  let connectAttempts = 0;
+  let reconnectTimer;
+  let stopped = false;
 
-  port.onMessage?.addListener((rawMessage) => {
+  function handleMessage(rawMessage) {
     const message = rawMessage;
     if (message?.target !== SESSION_COMMAND_TARGET ||
         typeof message.requestId !== "string" ||
@@ -34,5 +33,48 @@
         truncated: fullHtml.length > MAX_HTML_CHARS,
       },
     });
-  });
+  }
+
+  function scheduleReconnect() {
+    if (stopped || reconnectTimer || connectAttempts >= MAX_CONNECT_ATTEMPTS) return;
+    const delay = CONNECT_RETRY_DELAYS_MS[Math.min(connectAttempts - 1, CONNECT_RETRY_DELAYS_MS.length - 1)];
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined;
+      connectNative();
+    }, delay);
+  }
+
+  function connectNative() {
+    if (stopped || port || connectAttempts >= MAX_CONNECT_ATTEMPTS) return;
+    connectAttempts += 1;
+    let candidate;
+    try {
+      candidate = runtime.connectNative(NATIVE_APP);
+    } catch {
+      scheduleReconnect();
+      return;
+    }
+    if (!candidate) {
+      scheduleReconnect();
+      return;
+    }
+    port = candidate;
+    candidate.onMessage?.addListener((message) => {
+      connectAttempts = 0;
+      handleMessage(message);
+    });
+    candidate.onDisconnect?.addListener(() => {
+      if (port === candidate) port = undefined;
+      scheduleReconnect();
+    });
+  }
+
+  window.addEventListener("pagehide", () => {
+    stopped = true;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    try { port?.disconnect(); } catch { /* session is already closing */ }
+    port = undefined;
+  }, { once: true });
+
+  connectNative();
 })();

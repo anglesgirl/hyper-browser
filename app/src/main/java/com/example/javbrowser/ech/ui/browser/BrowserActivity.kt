@@ -818,7 +818,7 @@ private fun BrowserScreen(
             "data.launcherLayout" -> okData(
                 JSONObject().put("layout", profileStore.loadLauncherLayout() ?: JSONObject.NULL)
             )
-            "catalog.sites" -> okData(UnifiedCatalogSearch.sitesJson())
+            "catalog.sites" -> okData(UnifiedCatalogSearch.sitesJson(context.applicationContext))
             "catalog.search" -> {
                 val result = GeckoResult<Any>()
                 scope.launch {

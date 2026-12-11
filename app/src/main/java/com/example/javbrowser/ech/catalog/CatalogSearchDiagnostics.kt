@@ -88,10 +88,10 @@ internal class CatalogSiteDiagnosticTrace(
         parses.put(details)
     }
 
-    fun finish(status: String): JSONObject = JSONObject()
+    fun finish(status: String, effectiveHost: String = site.currentHost): JSONObject = JSONObject()
         .put("siteId", site.id)
         .put("siteName", site.name)
-        .put("host", site.host)
+        .put("host", effectiveHost)
         .put("searchUrl", redactCatalogUrl(searchUrl, query))
         .put("finalStatus", status)
         .put("fetches", fetches)

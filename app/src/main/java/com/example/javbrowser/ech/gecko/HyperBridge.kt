@@ -437,6 +437,13 @@ object HyperBridge {
     fun isCatalogSessionPortReady(session: GeckoSession): Boolean =
         synchronized(this) { catalogSessionPorts.containsKey(session) }
 
+    fun isCatalogRendererHostAllowed(url: String): Boolean {
+        val uri = android.net.Uri.parse(url)
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+        return uri.scheme == "https" && (uri.port == -1 || uri.port == 443) &&
+            uri.userInfo.isNullOrBlank() && host in CATALOG_ALLOWED_HOSTS
+    }
+
     private fun handleNativeMessage(
         nativeApp: String,
         message: Any,

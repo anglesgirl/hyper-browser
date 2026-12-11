@@ -11,11 +11,15 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -34,6 +38,7 @@ import java.net.URLEncoder
 import java.time.Instant
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -45,14 +50,58 @@ data class CatalogSearchSite(
     val searchUrl: (String) -> String,
     val links: String,
     val card: String,
-    val detailPath: Regex
+    val detailPath: Regex,
+    val activeHost: String? = null,
+    val domainKey: String = host.removePrefix("www.")
 ) {
-    val homeUrl: String get() = "https://$host/"
+    val currentHost: String get() = activeHost ?: host
+    val homeUrl: String get() = "https://$currentHost/"
+
+    fun withCurrentHost(value: String?): CatalogSearchSite = copy(activeHost = value)
+
+    fun searchUrlFor(query: String): String {
+        val original = searchUrl(query)
+        val parsed = original.toHttpUrlOrNull() ?: return original
+        return parsed.newBuilder().host(currentHost).build().toString()
+    }
+
     fun allows(url: String): Boolean {
         val parsed = url.toHttpUrlOrNull() ?: return false
-        val baseHost = host.removePrefix("www.")
-        return parsed.scheme == "https" && parsed.username.isEmpty() && parsed.password.isEmpty() &&
-            (parsed.host == baseHost || parsed.host == "www.$baseHost") && parsed.port == 443
+        return isSafeHttpsUrl(parsed) && parsed.host in allowedHosts()
+    }
+
+    /** A new host is accepted only as a secure redirect target from this known site. */
+    fun redirectAlias(url: String): String? {
+        val parsed = url.toHttpUrlOrNull() ?: return null
+        if (!isSafeHttpsUrl(parsed) || !isPublicDnsName(parsed.host) || parsed.host in allowedHosts()) return null
+        return parsed.host
+    }
+
+    fun allowsRedirectAlias(url: String, aliasHost: String): Boolean {
+        val parsed = url.toHttpUrlOrNull() ?: return false
+        val normalizedAlias = aliasHost.removePrefix("www.")
+        return isSafeHttpsUrl(parsed) && parsed.host in setOf(normalizedAlias, "www.$normalizedAlias")
+    }
+
+    private fun allowedHosts(): Set<String> = setOf(host, currentHost)
+        .map { it.removePrefix("www.") }
+        .flatMap { listOf(it, "www.$it") }
+        .toSet()
+
+    private fun isSafeHttpsUrl(url: okhttp3.HttpUrl): Boolean =
+        url.scheme == "https" && url.username.isEmpty() && url.password.isEmpty() && url.port == 443
+
+    private fun isPublicDnsName(host: String): Boolean {
+        if (host.length > 253 || host.contains(':') || host.endsWith('.')) return false
+        val labels = host.split('.')
+        if (labels.size < 2 || labels.last().all(Char::isDigit)) return false
+        if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+            return false
+        }
+        if (host.split('.').all { it.toIntOrNull() != null }) return false
+        return labels.all { label ->
+            label.length in 1..63 && label.matches(Regex("(?i)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"))
+        }
     }
 }
 
@@ -81,7 +130,8 @@ internal sealed interface CatalogFetchOutcome {
         val url: String,
         val body: String,
         val contentType: String? = null,
-        val redirectCount: Int = 0
+        val redirectCount: Int = 0,
+        val redirectAlias: String? = null
     ) : CatalogFetchOutcome
     data class Rejected(val message: String, val error: Throwable? = null) : CatalogFetchOutcome
     data class Skipped(val message: String) : CatalogFetchOutcome
@@ -133,8 +183,12 @@ object UnifiedCatalogSearch {
 
     private val codeRegex = Regex("(?i)(?<![A-Z0-9])(?:FC2[-_ ]*(?:PPV[-_ ]*)?\\d{5,10}|[A-Z]{2,10}[-_ ]?\\d{1,10}(?:-\\d{2,5})?)(?![A-Z0-9])")
 
-    fun sitesJson(): JSONObject = JSONObject().put("sites", JSONArray().apply {
-        sites.forEach { site -> put(JSONObject().put("id", site.id).put("name", site.name).put("homeUrl", site.homeUrl)) }
+    fun sitesJson(context: Context? = null): JSONObject = JSONObject().put("sites", JSONArray().apply {
+        val aliases = context?.let(CatalogSiteDomainStore::load).orEmpty()
+        sites.forEach { original ->
+            val site = original.withCurrentHost(aliases[original.domainKey])
+            put(JSONObject().put("id", site.id).put("name", site.name).put("homeUrl", site.homeUrl))
+        }
     })
 
     suspend fun search(rawQuery: String, context: Context, runtime: GeckoRuntime): JSONObject {
@@ -145,7 +199,11 @@ object UnifiedCatalogSearch {
             CatalogPageFetcher { site, url -> fetchSitePage(site, url, executor) },
             renderedPageFetcher,
             diagnosticEnvironment(context.applicationContext),
-            diagnosticBuildMetadata(context.applicationContext)
+            diagnosticBuildMetadata(context.applicationContext),
+            domainOverrides = CatalogSiteDomainStore.load(context.applicationContext),
+            onDomainAliasVerified = { site, host ->
+                CatalogSiteDomainStore.remember(context.applicationContext, site, host)
+            }
         )
     }
 
@@ -154,7 +212,10 @@ object UnifiedCatalogSearch {
         pageFetcher: CatalogPageFetcher,
         renderedPageFetcher: CatalogPageFetcher? = null,
         diagnosticEnvironment: JSONObject = JSONObject(),
-        buildMetadata: JSONObject = JSONObject()
+        buildMetadata: JSONObject = JSONObject(),
+        domainOverrides: Map<String, String> = emptyMap(),
+        onDomainAliasVerified: (CatalogSearchSite, String) -> Unit = { _, _ -> },
+        searchDeadlineMs: Long = SEARCH_DEADLINE_MS
     ): JSONObject {
         val startedAt = System.currentTimeMillis()
         val startedNanos = System.nanoTime()
@@ -163,12 +224,56 @@ object UnifiedCatalogSearch {
             require(input.isNotBlank()) { "请输入关键词或番号" }
             val detectedCode = codeRegex.find(input)?.value?.let(::normalizeCode)
             val term = detectedCode ?: input
+            var deadlineExpired = false
             val results = coroutineScope {
-                sites.map { site ->
-                    async(Dispatchers.IO) {
-                        searchSite(site, term, detectedCode, pageFetcher, renderedPageFetcher)
+                val activeSites = sites.map { site ->
+                    val alias = domainOverrides[site.domainKey]?.takeIf { candidate ->
+                        site.allows("https://$candidate/") || site.redirectAlias("https://$candidate/") == candidate
                     }
-                }.awaitAll()
+                    site.withCurrentHost(alias)
+                }
+                val completed = ConcurrentHashMap<String, CatalogSiteSearchResult>()
+                val semaphore = Semaphore(MAX_CONCURRENT_SITE_SEARCHES)
+                val jobs = activeSites.map { site ->
+                    async(Dispatchers.IO) {
+                        val result = try {
+                            semaphore.withPermit {
+                                searchSite(
+                                    site,
+                                    term,
+                                    detectedCode,
+                                    pageFetcher,
+                                    renderedPageFetcher,
+                                    onDomainAliasVerified
+                                )
+                            }
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            CatalogSiteSearchResult(
+                                site.id,
+                                site.name,
+                                site.searchUrlFor(term),
+                                "failed",
+                                catalogFailureMessage(error),
+                                emptyList()
+                            )
+                        }
+                        completed[site.id] = result
+                    }
+                }
+                val completedNormally = withTimeoutOrNull(searchDeadlineMs) {
+                    jobs.awaitAll()
+                    true
+                } ?: false
+                if (!completedNormally) {
+                    deadlineExpired = true
+                    jobs.filterNot { it.isCompleted }.forEach { it.cancel() }
+                    jobs.joinAll()
+                }
+                activeSites.map { site ->
+                    completed[site.id] ?: timedOutSiteResult(site, term, searchDeadlineMs)
+                }
             }
             val mode = if (detectedCode == null) "keyword" else "code"
             val runId = UUID.randomUUID().toString()
@@ -189,6 +294,9 @@ object UnifiedCatalogSearch {
                     .put("mode", mode))
                 .put("build", buildMetadata)
                 .put("runtime", diagnosticEnvironment)
+                .put("searchDeadlineMs", searchDeadlineMs)
+                .put("siteConcurrencyLimit", MAX_CONCURRENT_SITE_SEARCHES)
+                .put("deadlineExpired", deadlineExpired)
                 .put("statusSummary", statusSummary)
                 .put("sites", JSONArray().apply {
                     results.forEach { result -> put(result.diagnostics ?: JSONObject()) }
@@ -199,8 +307,34 @@ object UnifiedCatalogSearch {
                 .put("normalizedQuery", term)
                 .put("mode", mode)
                 .put("diagnosticRunId", runId)
+                .put("timedOutSites", if (deadlineExpired) results.count { it.message.startsWith(SEARCH_DEADLINE_MESSAGE) } else 0)
                 .put("results", JSONArray().apply { results.forEach { put(it.toJson()) } })
         }
+    }
+
+    private fun timedOutSiteResult(
+        site: CatalogSearchSite,
+        term: String,
+        searchDeadlineMs: Long
+    ): CatalogSiteSearchResult {
+        val url = site.searchUrlFor(term)
+        val trace = CatalogSiteDiagnosticTrace(site, term, url)
+        trace.recordFetch(
+            phase = "search",
+            outcome = "deadline",
+            durationMs = searchDeadlineMs,
+            requestedUrl = url,
+            message = SEARCH_DEADLINE_MESSAGE
+        )
+        return CatalogSiteSearchResult(
+            site.id,
+            site.name,
+            url,
+            "unknown",
+            SEARCH_DEADLINE_MESSAGE,
+            emptyList(),
+            trace.finish("unknown")
+        )
     }
 
     private fun diagnosticEnvironment(context: Context): JSONObject {
@@ -244,14 +378,26 @@ object UnifiedCatalogSearch {
         term: String,
         exactCode: String?,
         pageFetcher: CatalogPageFetcher,
-        renderedPageFetcher: CatalogPageFetcher?
+        renderedPageFetcher: CatalogPageFetcher?,
+        onDomainAliasVerified: (CatalogSearchSite, String) -> Unit
     ): CatalogSiteSearchResult {
-        val url = site.searchUrl(term)
+        val url = site.searchUrlFor(term)
         val trace = CatalogSiteDiagnosticTrace(site, term, url)
+        var verifiedDomainAlias: String? = null
         fun result(status: String, message: String, items: List<CatalogSearchItem> = emptyList()) =
             CatalogSiteSearchResult(site.id, site.name, url, status, message, items, trace.finish(status))
-        fun finalize(value: CatalogSiteSearchResult) =
-            value.copy(diagnostics = trace.finish(value.status))
+        fun finalize(value: CatalogSiteSearchResult): CatalogSiteSearchResult {
+            verifiedDomainAlias?.let { alias ->
+                runCatching { onDomainAliasVerified(site, alias) }
+            }
+            val updatedSearchUrl = verifiedDomainAlias
+                ?.let { site.withCurrentHost(it).searchUrlFor(term) }
+                ?: value.searchUrl
+            return value.copy(
+                searchUrl = updatedSearchUrl,
+                diagnostics = trace.finish(value.status, verifiedDomainAlias ?: site.currentHost)
+            )
+        }
         if (!site.allows(url)) return result("failed", "搜尋網址不在本站允許網域內")
         var staticNetworkFailure: String? = null
         val staticFetchStartedAt = System.nanoTime()
@@ -334,7 +480,11 @@ object UnifiedCatalogSearch {
 
         fun parsePage(page: CatalogFetchOutcome.Page, phase: String): CatalogSiteSearchResult {
             val parseStartedAt = System.nanoTime()
-            if (!site.allows(page.url)) {
+            val candidateAlias = page.redirectAlias?.takeIf { alias ->
+                site.redirectAlias("https://$alias/") == alias
+            }
+            val pageSite = candidateAlias?.let(site::withCurrentHost) ?: site
+            if (!pageSite.allows(page.url) && candidateAlias?.let { site.allowsRedirectAlias(page.url, it) } != true) {
                 recordParse(phase, page, "blocked_final_url", parseStartedAt)
                 return result("failed", "${phase}页面最终地址不属于本站允许域名")
             }
@@ -353,14 +503,27 @@ object UnifiedCatalogSearch {
                 return result("unknown", "${phase}页面解析失败（${error.javaClass.simpleName}: ${error.message.orEmpty().take(120)}）；尚不能判断无结果")
             }
             val visibleText = document.body().text()
+            val challengeDetected = CHALLENGE.containsMatchIn(document.title() + " " + visibleText)
+            val loginDetected = LOGIN.containsMatchIn(document.title() + " " + visibleText.take(1200))
+            if (candidateAlias != null && !site.allows("https://$candidateAlias/")) {
+                val identity = listOf(
+                    document.title(),
+                    document.selectFirst("meta[property=og:site_name]")?.attr("content").orEmpty(),
+                    document.selectFirst("meta[name=application-name]")?.attr("content").orEmpty()
+                ).joinToString(" ").lowercase(Locale.ROOT)
+                if (matchesKnownSiteIdentity(site.id, identity)) {
+                    verifiedDomainAlias = candidateAlias
+                } else if (!challengeDetected && !loginDetected) {
+                    recordParse(phase, page, "redirect_identity_unverified", parseStartedAt)
+                    return result("failed", "${phase}页面跳转到了新域名，但页面身份未确认；该域名未保存")
+                }
+            }
             val anchors = document.select(site.links)
             val candidateCardCount = document.select(site.card).size
             val validDetailLinkCount = anchors.count { anchor ->
                 val target = anchor.absUrl("href")
-                site.allows(target) && site.detailPath.matches(target.toHttpUrlOrNull()?.encodedPath.orEmpty())
+                pageSite.allows(target) && site.detailPath.matches(target.toHttpUrlOrNull()?.encodedPath.orEmpty())
             }
-            val challengeDetected = CHALLENGE.containsMatchIn(document.title() + " " + visibleText)
-            val loginDetected = LOGIN.containsMatchIn(document.title() + " " + visibleText.take(1200))
             val emptyMarkerCount = document.select(
                 ".no-results, .no-result, .search-empty, .search-no-results, [data-search-empty=true]"
             ).count { it.text().length < 500 && EMPTY.matches(it.text().trim()) } +
@@ -380,7 +543,7 @@ object UnifiedCatalogSearch {
                 return result("empty", "${phase}页面明确显示没有搜索结果")
             }
             val items = anchors.mapNotNull { anchor ->
-                itemFrom(site, anchor, exactCode)
+                itemFrom(pageSite, anchor, exactCode)
             }.distinctBy { it.url }.take(MAX_ITEMS)
             val parseOutcome = if (items.isNotEmpty()) "results" else "unrecognized"
             recordParse(
@@ -407,14 +570,16 @@ object UnifiedCatalogSearch {
         val fallbackReason = staticNetworkFailure?.let { "静态搜索请求失败（$it）" }
             ?: "静态页面未识别结果卡片"
 
+        val renderSite = verifiedDomainAlias?.let(site::withCurrentHost) ?: site
+        val renderUrl = renderSite.searchUrlFor(term)
         val renderedFetchStartedAt = System.nanoTime()
         val rendered = try {
-            renderedPageFetcher.fetch(site, url).also { outcome ->
+            renderedPageFetcher.fetch(renderSite, renderUrl).also { outcome ->
                 trace.recordFetch(
                     phase = "rendered",
                     outcome = outcome.diagnosticName(),
                     durationMs = (System.nanoTime() - renderedFetchStartedAt) / 1_000_000,
-                    requestedUrl = url,
+                    requestedUrl = renderUrl,
                     finalUrl = (outcome as? CatalogFetchOutcome.Page)?.url,
                     statusCode = (outcome as? CatalogFetchOutcome.Page)?.code,
                     body = (outcome as? CatalogFetchOutcome.Page)?.body,
@@ -431,7 +596,7 @@ object UnifiedCatalogSearch {
                 phase = "rendered",
                 outcome = "error",
                 durationMs = (System.nanoTime() - renderedFetchStartedAt) / 1_000_000,
-                requestedUrl = url,
+                requestedUrl = renderUrl,
                 error = error
             )
             return result("failed", "$fallbackReason；Gecko 动态渲染失败：${catalogFailureMessage(error)}")
@@ -487,8 +652,9 @@ object UnifiedCatalogSearch {
         executor: GeckoWebExecutor
     ): CatalogFetchOutcome {
         var currentUrl = initialUrl
+        var redirectAlias: String? = null
         for (redirectCount in 0..MAX_REDIRECTS) {
-            if (!site.allows(currentUrl)) {
+            if (!site.allows(currentUrl) && redirectAlias?.let { site.allowsRedirectAlias(currentUrl, it) } != true) {
                 return CatalogFetchOutcome.Rejected("重定向目标不属于本站已允许域名")
             }
             val request = WebRequest.Builder(currentUrl)
@@ -522,9 +688,13 @@ object UnifiedCatalogSearch {
                 response.body?.close()
                 val destination = currentUrl.toHttpUrlOrNull()?.resolve(location)?.toString()
                     ?: return CatalogFetchOutcome.Rejected("原站返回了无效的跳转地址")
-                if (!site.allows(destination)) {
+                val alreadyAllowed = site.allows(destination) ||
+                    redirectAlias?.let { site.allowsRedirectAlias(destination, it) } == true
+                val discoveredAlias = if (alreadyAllowed) null else site.redirectAlias(destination)
+                if (!alreadyAllowed && (discoveredAlias == null || redirectAlias != null)) {
                     CatalogFetchOutcome.Rejected("原站跳转到未允许的域名，已在请求前拦截")
                 } else {
+                    if (discoveredAlias != null) redirectAlias = discoveredAlias
                     CatalogFetchOutcome.Redirect(destination)
                 }
             } else {
@@ -542,7 +712,8 @@ object UnifiedCatalogSearch {
                     currentUrl,
                     body,
                     contentType = contentType,
-                    redirectCount = redirectCount
+                    redirectCount = redirectCount,
+                    redirectAlias = redirectAlias
                 )
             }
             when (outcome) {
@@ -601,6 +772,26 @@ object UnifiedCatalogSearch {
         }
     }
 
+    private fun matchesKnownSiteIdentity(siteId: String, evidence: String): Boolean {
+        val markers = when (siteId) {
+            "missav" -> listOf("missav")
+            "jable" -> listOf("jable")
+            "avjoy" -> listOf("avjoy")
+            "pigav" -> listOf("pigav")
+            "avtoday" -> listOf("avtoday")
+            "javhd" -> listOf("javhdporn", "javhd")
+            "7mmtv" -> listOf("7mmtv")
+            "avple" -> listOf("avple")
+            "whos" -> listOf("whos.tv", "whos")
+            "javday" -> listOf("javday")
+            "supjav" -> listOf("supjav")
+            "javrate" -> listOf("javrate")
+            "rou_video", "rou_series" -> listOf("rou.video", "rou video")
+            else -> emptyList()
+        }
+        return markers.any { evidence.contains(it, ignoreCase = true) }
+    }
+
     private fun CatalogSiteSearchResult.toJson() = JSONObject()
         .put("id", id).put("name", name).put("searchUrl", searchUrl)
         .put("status", status).put("message", message)
@@ -628,6 +819,9 @@ object UnifiedCatalogSearch {
         return output.toByteArray().toString(Charsets.UTF_8)
     }
 
+    internal const val MAX_CONCURRENT_SITE_SEARCHES = 4
+    internal const val SEARCH_DEADLINE_MS = 45_000L
+    private const val SEARCH_DEADLINE_MESSAGE = "综合搜索达到 45 秒上限，已取消本站未完成请求并返回其他已完成站点结果"
     private const val MAX_BODY_BYTES = 2L * 1024 * 1024
     private const val MAX_REDIRECTS = 5
     private const val MAX_ITEMS = 30
@@ -673,6 +867,9 @@ private fun isGeckoNetworkFailure(error: Throwable): Boolean {
 
 private suspend fun GeckoResult<WebResponse>.awaitResponse(): WebResponse =
     suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation {
+            runCatching { this@awaitResponse.cancel() }
+        }
         accept(
             { response ->
                 if (continuation.isActive) {

@@ -14,7 +14,7 @@ type SiteResult = {
   message: string;
   items: SearchItem[];
 };
-type SearchResponse = { query: string; normalizedQuery: string; mode: "keyword" | "code"; diagnosticRunId?: string; results: SiteResult[] };
+type SearchResponse = { query: string; normalizedQuery: string; mode: "keyword" | "code"; diagnosticRunId?: string; timedOutSites?: number; results: SiteResult[] };
 type RankingItem = {
   rank: number | null;
   title: string;
@@ -155,6 +155,9 @@ function HomePage() {
     try {
       const result = await window.hyperBrowser.searchCatalog(text);
       if (requestId === searchRequestId.current) setSearchResponse(result);
+      void window.hyperBrowser.requestCatalogSites().then((updatedSites) => {
+        if (requestId === searchRequestId.current) setSites(updatedSites);
+      }).catch(() => undefined);
     } catch (error) {
       if (requestId === searchRequestId.current) {
         setSearchError(error instanceof Error ? error.message : "综合搜索暂时失败，请检查网络后重试。");
@@ -237,7 +240,7 @@ function HomePage() {
         {query && <button className="clear-search" type="button" aria-label="清除" onClick={() => setQuery("")}>×</button>}
         <button className="search-submit" type="submit" disabled={searching}>{searching ? "搜索中" : "搜索"}</button>
       </form>
-      <p className="search-hint">综合搜索覆盖 14 个原版站点；番号会优先按精确番号匹配。</p>
+      <p className="search-hint">综合搜索覆盖 14 个原版站点并分批查询；最多等待 45 秒，超时会返回已完成结果。</p>
 
       {page === "home" && (
         <>
@@ -313,11 +316,11 @@ function HomePage() {
             <div><p className="eyebrow">UNIFIED SEARCH</p><h2 id="results-title">{searchResponse ? `“${searchResponse.query}” 搜索结果` : "综合搜索"}</h2></div>
             <button className="text-button" type="button" onClick={() => { setPage("home"); setSearchError(""); }}>返回首页</button>
           </div>
-          {searching && <div className="loading-state"><span className="loading-dot" />正在并行查询 14 个站点，部分网站可能需要验证…</div>}
+          {searching && <div className="loading-state"><span className="loading-dot" />正在分批查询 14 个站点（最多 45 秒；超时返回已完成结果）…</div>}
           {searchError && <p className="error-state">{searchError}</p>}
           {searchResponse && (
             <>
-              <p className="result-summary">{searchResponse.mode === "code" ? "番号优先匹配" : "关键词搜索"} · 共检查 {searchResponse.results.length} 个站点</p>
+              <p className="result-summary">{searchResponse.mode === "code" ? "番号优先匹配" : "关键词搜索"} · 已完成 {searchResponse.results.length - (searchResponse.timedOutSites || 0)}/{searchResponse.results.length} 个站点{searchResponse.timedOutSites ? ` · ${searchResponse.timedOutSites} 个站点到时限后已停止` : ""}</p>
               <div className="diagnostic-export-card">
                 <p>导出文件会包含本次搜索词、各站耗时、HTTP/Gecko 错误和页面识别计数；不会包含 Cookie、页面 HTML、结果标题或结果链接。分享前请确认搜索词可提供。</p>
                 <button className="secondary-button" type="button" onClick={() => void exportSearchDiagnostics()} disabled={!searchResponse.diagnosticRunId || diagnosticExportMessage === "正在打开系统保存位置…"}>

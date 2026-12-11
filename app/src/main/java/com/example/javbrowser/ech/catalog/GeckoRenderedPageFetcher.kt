@@ -44,6 +44,11 @@ internal class GeckoRenderedPageFetcher(
         if (!site.allows(initialUrl)) {
             return@withPermit CatalogFetchOutcome.Rejected("动态渲染网址不在本站允许域名内")
         }
+        if (!HyperBridge.isCatalogRendererHostAllowed(initialUrl)) {
+            return@withPermit CatalogFetchOutcome.Skipped(
+                "新域名不在动态渲染扩展的精确权限清单中；为避免向未获准主机注入脚本，已跳过动态渲染"
+            )
+        }
         try {
             withTimeout(RENDER_TIMEOUT_MS) {
                 withContext(Dispatchers.Main.immediate) {
@@ -101,7 +106,7 @@ internal class GeckoRenderedPageFetcher(
             if (finished.get()) return
             if (!HyperBridge.isCatalogSessionPortReady(session)) {
                 if (SystemClock.uptimeMillis() >= deadline) {
-                    finish(CatalogFetchOutcome.Rejected("Gecko 渲染内容脚本未能建立原生消息通道"))
+                    finish(CatalogFetchOutcome.Skipped("页面已加载，但等待 ${SESSION_PORT_WAIT_MS / 1000} 秒后仍未建立目录内容脚本原生消息通道"))
                 } else {
                     mainHandler.postDelayed(
                         { requestSnapshotWhenPortReady(deadline) },
@@ -139,9 +144,8 @@ internal class GeckoRenderedPageFetcher(
                     },
                     { error ->
                         finish(
-                            CatalogFetchOutcome.Rejected(
-                                catalogFailureMessage(error ?: IllegalStateException("Gecko DOM extraction failed")),
-                                error
+                            CatalogFetchOutcome.Skipped(
+                                "页面加载后目录消息通道未能读取快照：${catalogFailureMessage(error ?: IllegalStateException("Gecko DOM extraction failed"))}"
                             )
                         )
                     }
@@ -211,9 +215,8 @@ internal class GeckoRenderedPageFetcher(
                 },
                 onFailure = { error ->
                     finish(
-                        CatalogFetchOutcome.Rejected(
+                        CatalogFetchOutcome.Skipped(
                             "Catalog renderer extension initialization failed: ${catalogFailureMessage(error)}",
-                            error
                         )
                     )
                 }
@@ -229,7 +232,7 @@ internal class GeckoRenderedPageFetcher(
         const val MAX_RENDERED_BODY_BYTES = 2 * 1024 * 1024
         const val RENDER_TIMEOUT_MS = 15_000L
         const val DOM_SETTLE_DELAY_MS = 1_000L
-        const val SESSION_PORT_WAIT_MS = 2_500L
+        const val SESSION_PORT_WAIT_MS = 5_000L
         const val SESSION_PORT_RETRY_MS = 100L
         val renderSlots = Semaphore(MAX_CONCURRENT_RENDERERS)
     }

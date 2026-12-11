@@ -39,6 +39,7 @@ type CatalogSearchResponse = {
   normalizedQuery: string;
   mode: "keyword" | "code";
   diagnosticRunId?: string;
+  timedOutSites?: number;
   results: CatalogSiteResult[];
 };
 type SalesRankingItem = {

@@ -1,12 +1,17 @@
 package com.example.javbrowser.ech.catalog
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mozilla.geckoview.WebRequestError
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class UnifiedCatalogSearchTest {
     @Test
@@ -19,6 +24,22 @@ class UnifiedCatalogSearchTest {
         assertFalse(site.allows("https://jable.tv.attacker.example/search/test/"))
         assertFalse(site.allows("https://cdn.jable.tv/search/test/"))
         assertFalse(site.allows("https://attacker.example/search/test/"))
+    }
+
+    @Test
+    fun redirectAliasRequiresHttpsPublicDnsAndIsNotAllowedBeforeRedirect() {
+        val site = UnifiedCatalogSearch.sites.first { it.id == "jable" }
+
+        assertEquals("jable-new.example", site.redirectAlias("https://jable-new.example/search"))
+        assertNull(site.redirectAlias("http://jable-new.example/search"))
+        assertNull(site.redirectAlias("https://127.0.0.1/search"))
+        assertNull(site.redirectAlias("https://jable.local/search"))
+        assertFalse(site.allows("https://jable-new.example/search"))
+        assertTrue(site.allowsRedirectAlias("https://www.jable-new.example/search", "jable-new.example"))
+        assertFalse(site.allowsRedirectAlias("http://jable-new.example/search", "jable-new.example"))
+        val rotated = site.withCurrentHost("jable-new.example")
+        assertTrue(rotated.allows("https://jable-new.example/search"))
+        assertEquals("https://jable-new.example/search/jk/", rotated.searchUrlFor("jk"))
     }
 
     @Test
@@ -60,6 +81,117 @@ class UnifiedCatalogSearchTest {
         assertEquals(UnifiedCatalogSearch.sites.size, response.getJSONArray("results").length())
         assertEquals("FC2-PPV-12345", response.getString("normalizedQuery"))
         assertEquals("code", response.getString("mode"))
+    }
+
+    @Test
+    fun searchNeverExceedsFourConcurrentSiteFetches() = runBlocking {
+        val active = AtomicInteger(0)
+        val maximum = AtomicInteger(0)
+        UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { _, url ->
+                val now = active.incrementAndGet()
+                maximum.updateAndGet { previous -> maxOf(previous, now) }
+                try {
+                    delay(80)
+                    CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+                } finally {
+                    active.decrementAndGet()
+                }
+            }
+        )
+
+        assertEquals(UnifiedCatalogSearch.MAX_CONCURRENT_SITE_SEARCHES, maximum.get())
+    }
+
+    @Test
+    fun batchDeadlineCancelsPendingSitesAndReturnsCompletedResults() = runBlocking {
+        val cancelled = AtomicInteger(0)
+        val response = UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { site, url ->
+                if (site.id == "jable") {
+                    CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+                } else {
+                    try {
+                        delay(1_500)
+                        CatalogFetchOutcome.Page(200, url, "<html><body></body></html>")
+                    } catch (error: CancellationException) {
+                        cancelled.incrementAndGet()
+                        throw error
+                    }
+                }
+            },
+            searchDeadlineMs = 250
+        )
+
+        val results = response.getJSONArray("results")
+        val jable = (0 until results.length())
+            .map { results.getJSONObject(it) }
+            .first { it.getString("id") == "jable" }
+        assertEquals(UnifiedCatalogSearch.sites.size, results.length())
+        assertEquals("empty", jable.getString("status"))
+        assertEquals(UnifiedCatalogSearch.sites.size - 1, response.getInt("timedOutSites"))
+        assertTrue(cancelled.get() > 0)
+        val timedOut = (0 until results.length())
+            .map { results.getJSONObject(it) }
+            .filter { it.getString("message").contains("45 秒上限") }
+        assertEquals(UnifiedCatalogSearch.sites.size - 1, timedOut.size)
+
+        val report = org.json.JSONObject(CatalogDiagnosticStore.get(response.getString("diagnosticRunId"))!!)
+        assertTrue(report.getBoolean("deadlineExpired"))
+        assertEquals(250L, report.getLong("searchDeadlineMs"))
+    }
+
+    @Test
+    fun httpsRedirectAliasIsSavedOnlyAfterSiteIdentityMatches() = runBlocking {
+        val verified = AtomicReference<String?>(null)
+        val response = UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { site, url ->
+                if (site.id == "jable") {
+                    CatalogFetchOutcome.Page(
+                        200,
+                        "https://jable-new.example/search/jk/",
+                        "<html><head><title>Jable.TV</title></head><body><div class='video-img-box'><a href='/videos/jk-example'>JK result</a></div></body></html>",
+                        redirectAlias = "jable-new.example"
+                    )
+                } else {
+                    CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+                }
+            },
+            onDomainAliasVerified = { site, host -> if (site.id == "jable") verified.set(host) }
+        )
+        val results = response.getJSONArray("results")
+        val jable = (0 until results.length())
+            .map { results.getJSONObject(it) }
+            .first { it.getString("id") == "jable" }
+
+        assertEquals("jable-new.example", verified.get())
+        assertEquals("https://jable-new.example/search/jk/", jable.getString("searchUrl"))
+        assertEquals("results", jable.getString("status"))
+        assertEquals("https://jable-new.example/videos/jk-example", jable.getJSONArray("items").getJSONObject(0).getString("url"))
+
+        val unverified = UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { site, url ->
+                if (site.id == "jable") {
+                    CatalogFetchOutcome.Page(
+                        200,
+                        "https://unrelated.example/search/jk/",
+                        "<html><head><title>Unrelated site</title></head><body><main>Jable results</main></body></html>",
+                        redirectAlias = "unrelated.example"
+                    )
+                } else {
+                    CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+                }
+            }
+        )
+        val unrelated = (0 until unverified.getJSONArray("results").length())
+            .map { unverified.getJSONArray("results").getJSONObject(it) }
+            .first { it.getString("id") == "jable" }
+        assertEquals("failed", unrelated.getString("status"))
+        assertTrue(unrelated.getString("message").contains("身份未确认"))
     }
 
     @Test
