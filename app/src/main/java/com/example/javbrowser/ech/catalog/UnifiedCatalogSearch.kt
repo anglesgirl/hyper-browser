@@ -208,7 +208,7 @@ object UnifiedCatalogSearch {
             val items = document.select(site.links).mapNotNull { anchor ->
                 itemFrom(site, anchor, exactCode)
             }.distinctBy { it.url }.take(MAX_ITEMS)
-            when {
+            return when {
                 items.isNotEmpty() -> result("results", "${phase}页面识别到 ${items.size} 条首屏结果", items)
                 else -> result("unknown", "${phase}页面未识别到结果卡片；不能据此判定无结果")
             }
