@@ -274,6 +274,9 @@ object HyperBridge {
         return result
     }
 
+    fun isSessionPortReady(session: GeckoSession): Boolean =
+        synchronized(this) { sessionPorts.containsKey(session) }
+
     private fun handleNativeMessage(
         nativeApp: String,
         message: Any,

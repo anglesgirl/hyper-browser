@@ -85,6 +85,8 @@ jobs:
           renderer="app/src/main/java/com/example/javbrowser/ech/catalog/GeckoRenderedPageFetcher.kt"
           runtime="app/src/main/java/com/example/javbrowser/ech/gecko/GeckoRuntimeProvider.kt"
           ech_policy="app/src/main/java/com/example/javbrowser/ech/gecko/GeckoEchPolicy.kt"
+          extension_manifest="internal-pages/public/manifest.json"
+          catalog_script="internal-pages/public/catalog-rendered-content.js"
           cat_catch_background="internal-pages/public/cat-catch/js/background.js"
           grep -F 'controller.ensureBuiltIn(assetDirectory, guid)' "$repository"
           grep -F 'listRuntimeExtensions().firstOrNull { it.id == guid }' "$repository"
@@ -92,7 +94,7 @@ jobs:
           grep -F 'app.extensions.installBundledUBlockOrigin()' "$activity"
           grep -F 'GeckoRuntimeProvider.get(context)' "$activity"
           grep -F 'GeckoWebExecutor(runtime)' "$search"
-          grep -F 'GeckoRenderedPageFetcher(runtime)' "$search"
+          grep -F 'GeckoRenderedPageFetcher(context.applicationContext, runtime)' "$search"
           grep -F 'val geckoRequest = withContext(Dispatchers.Main.immediate) {' "$search"
           grep -F 'executor.fetch(' "$search"
           grep -F 'geckoRequest.awaitResponse()' "$search"
@@ -102,6 +104,10 @@ jobs:
           grep -F 'withContext(Dispatchers.Main.immediate)' "$renderer"
           grep -F '.usePrivateMode(true)' "$renderer"
           grep -F 'site.allows(request.uri)' "$renderer"
+          grep -F 'HyperBridge.ensureInstalled(context)' "$renderer"
+          grep -F 'HyperBridge.sendSessionCommand(session, "catalog.rendered.read")' "$renderer"
+          grep -F 'catalog-rendered-content.js' "$extension_manifest"
+          grep -F 'message.type !== "catalog.rendered.read"' "$catalog_script"
           grep -F 'GeckoEchPolicy.preferences(settings.echEnabled)' "$runtime"
           grep -F 'network.dns.echconfig.fallback_to_origin_when_all_failed: ${!enabled}' "$ech_policy"
           if grep -Eq 'OkHttpClient|\.newCall\(' "$search"; then
@@ -110,6 +116,10 @@ jobs:
           fi
           if grep -Eq 'android\.webkit\.WebView|OkHttpClient|\.newCall\(' "$renderer"; then
             echo "Rendered fallback must stay on Gecko's ECH-configured runtime" >&2
+            exit 1
+          fi
+          if grep -Eq 'sendNativeMessage|outerHTML.*send' "$catalog_script"; then
+            echo "Catalog DOM must only be returned after an explicit native port command" >&2
             exit 1
           fi
           if grep -Fq 'chrome.tabs.create({ url: "install.html" });' "$cat_catch_background"; then

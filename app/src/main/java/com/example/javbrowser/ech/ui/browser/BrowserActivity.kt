@@ -791,6 +791,7 @@ private fun BrowserScreen(
                     val response = runCatching {
                         okData(UnifiedCatalogSearch.search(
                             payload.optString("query"),
+                            context,
                             GeckoRuntimeProvider.get(context)
                         ))
                     }.getOrElse { throwable ->

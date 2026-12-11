@@ -1,7 +1,9 @@
 package com.example.javbrowser.ech.catalog
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -19,6 +21,7 @@ import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.WebRequestError
+import com.example.javbrowser.ech.gecko.HyperBridge
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
@@ -27,8 +30,12 @@ import kotlin.coroutines.resume
  * Dynamic-search fallback. It uses a private GeckoSession on the exact runtime
  * used by GeckoWebExecutor, so ECH/DoH policy remains in Gecko and there is no
  * alternate WebView/OkHttp route if Gecko setup or an ECH request fails.
+ *
+ * DOM access is requested explicitly over the app's GeckoView WebExtension
+ * bridge; the source-scoped content script never sends page content on its own.
  */
 internal class GeckoRenderedPageFetcher(
+    private val context: Context,
     private val runtime: GeckoRuntime
 ) : CatalogPageFetcher {
     private val renderedAttempts = AtomicInteger()
@@ -78,20 +85,72 @@ internal class GeckoRenderedPageFetcher(
 
         fun finish(outcome: CatalogFetchOutcome) {
             if (!finished.compareAndSet(false, true)) return
-            mainHandler.removeCallbacksAndMessages(null)
-            closeSession()
-            if (continuation.isActive) continuation.resume(outcome)
+            mainHandler.post {
+                mainHandler.removeCallbacksAndMessages(null)
+                HyperBridge.unregister(session)
+                closeSession()
+                if (continuation.isActive) continuation.resume(outcome)
+            }
         }
 
         continuation.invokeOnCancellation {
             if (finished.compareAndSet(false, true)) {
-                mainHandler.removeCallbacksAndMessages(null)
-                if (Looper.myLooper() == Looper.getMainLooper()) {
+                mainHandler.post {
+                    mainHandler.removeCallbacksAndMessages(null)
+                    HyperBridge.unregister(session)
                     closeSession()
-                } else {
-                    mainHandler.post(::closeSession)
                 }
             }
+        }
+
+        fun requestSnapshotWhenPortReady(deadline: Long) {
+            if (finished.get()) return
+            if (!HyperBridge.isSessionPortReady(session)) {
+                if (SystemClock.uptimeMillis() >= deadline) {
+                    finish(CatalogFetchOutcome.Rejected("Gecko 渲染内容脚本未能建立原生消息通道"))
+                } else {
+                    mainHandler.postDelayed(
+                        { requestSnapshotWhenPortReady(deadline) },
+                        SESSION_PORT_RETRY_MS
+                    )
+                }
+                return
+            }
+
+            HyperBridge.sendSessionCommand(session, "catalog.rendered.read")
+                .accept(
+                    { response ->
+                        val payload = response?.optJSONObject("data")
+                        if (payload == null) {
+                            finish(CatalogFetchOutcome.Rejected("Gecko 渲染内容脚本未返回可读取的页面内容"))
+                            return@accept
+                        }
+                        val finalUrl = payload.optString("url", initialUrl)
+                        val html = payload.optString("html")
+                        when {
+                            !site.allows(finalUrl) -> finish(
+                                CatalogFetchOutcome.Rejected("动态渲染最终地址不属于本站允许域名")
+                            )
+                            html.isBlank() -> finish(
+                                CatalogFetchOutcome.Rejected("Gecko 动态渲染页面内容为空")
+                            )
+                            payload.optBoolean("truncated") || html.length >= MAX_RENDERED_HTML_CHARS -> finish(
+                                CatalogFetchOutcome.Rejected("动态渲染页面超过安全读取大小")
+                            )
+                            html.toByteArray(Charsets.UTF_8).size > MAX_RENDERED_BODY_BYTES -> finish(
+                                CatalogFetchOutcome.Rejected("动态渲染页面超过安全读取大小")
+                            )
+                            else -> finish(CatalogFetchOutcome.Page(null, finalUrl, html))
+                        }
+                    },
+                    { error ->
+                        finish(
+                            CatalogFetchOutcome.Rejected(
+                                catalogFailureMessage(error ?: IllegalStateException("Gecko DOM extraction failed"))
+                            )
+                        )
+                    }
+                )
         }
 
         try {
@@ -122,47 +181,36 @@ internal class GeckoRenderedPageFetcher(
                         finish(CatalogFetchOutcome.Rejected("Gecko 动态渲染未能完成页面加载"))
                         return
                     }
-                    mainHandler.postDelayed({
-                        if (!finished.get()) {
-                            val script = "JSON.stringify({url:location.href,html:document.documentElement?document.documentElement.outerHTML.slice(0,$MAX_RENDERED_HTML_CHARS):''})"
-                            session.evaluateJS(script).accept(
-                                { value ->
-                                    val jsonText = value as? String
-                                    val payload = jsonText?.let { runCatching { JSONObject(it) }.getOrNull() }
-                                    if (payload == null) {
-                                        finish(CatalogFetchOutcome.Rejected("Gecko 动态渲染未返回可读取的页面内容"))
-                                        return@accept
-                                    }
-                                    val finalUrl = payload.optString("url", initialUrl)
-                                    val html = payload.optString("html")
-                                    when {
-                                        !site.allows(finalUrl) -> finish(
-                                            CatalogFetchOutcome.Rejected("动态渲染最终地址不属于本站允许域名")
-                                        )
-                                        html.isBlank() -> finish(
-                                            CatalogFetchOutcome.Rejected("Gecko 动态渲染页面内容为空")
-                                        )
-                                        html.length >= MAX_RENDERED_HTML_CHARS ||
-                                            html.toByteArray(Charsets.UTF_8).size > MAX_RENDERED_BODY_BYTES -> finish(
-                                            CatalogFetchOutcome.Rejected("动态渲染页面超过安全读取大小")
-                                        )
-                                        else -> finish(CatalogFetchOutcome.Page(null, finalUrl, html))
-                                    }
-                                },
-                                { error ->
-                                    finish(
-                                        CatalogFetchOutcome.Rejected(
-                                            catalogFailureMessage(error ?: IllegalStateException("Gecko DOM extraction failed"))
-                                        )
-                                    )
-                                }
-                            )
-                        }
-                    }, DOM_SETTLE_DELAY_MS)
+                    mainHandler.postDelayed(
+                        {
+                            if (!finished.get()) {
+                                requestSnapshotWhenPortReady(
+                                    SystemClock.uptimeMillis() + SESSION_PORT_WAIT_MS
+                                )
+                            }
+                        },
+                        DOM_SETTLE_DELAY_MS
+                    )
                 }
             }
-            session.open(runtime)
-            session.loadUri(initialUrl)
+
+            // Register before loading: the GeckoView extension can then attach its
+            // native message delegate before the source-scoped content script runs.
+            HyperBridge.register(
+                session,
+                { _ -> GeckoResult.fromValue(JSONObject().put("ok", true).toString()) },
+                useAsFallback = false
+            )
+            HyperBridge.ensureInstalled(context) {
+                if (!finished.get()) {
+                    try {
+                        session.open(runtime)
+                        session.loadUri(initialUrl)
+                    } catch (error: Exception) {
+                        finish(CatalogFetchOutcome.Rejected(catalogFailureMessage(error)))
+                    }
+                }
+            }
         } catch (error: Exception) {
             finish(CatalogFetchOutcome.Rejected(catalogFailureMessage(error)))
         }
@@ -173,8 +221,10 @@ internal class GeckoRenderedPageFetcher(
         const val MAX_RENDERED_FALLBACKS = 3
         const val MAX_RENDERED_HTML_CHARS = 2_000_000
         const val MAX_RENDERED_BODY_BYTES = 2 * 1024 * 1024
-        const val RENDER_TIMEOUT_MS = 12_000L
+        const val RENDER_TIMEOUT_MS = 15_000L
         const val DOM_SETTLE_DELAY_MS = 1_000L
+        const val SESSION_PORT_WAIT_MS = 2_500L
+        const val SESSION_PORT_RETRY_MS = 100L
         val renderSlots = Semaphore(MAX_CONCURRENT_RENDERERS)
     }
 }

@@ -1,6 +1,7 @@
 package com.example.javbrowser.ech.catalog
 
 import android.annotation.SuppressLint
+import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -123,9 +124,9 @@ object UnifiedCatalogSearch {
         sites.forEach { site -> put(JSONObject().put("id", site.id).put("name", site.name).put("homeUrl", site.homeUrl)) }
     })
 
-    suspend fun search(rawQuery: String, runtime: GeckoRuntime): JSONObject {
+    suspend fun search(rawQuery: String, context: Context, runtime: GeckoRuntime): JSONObject {
         val executor = GeckoWebExecutor(runtime)
-        val renderedPageFetcher = GeckoRenderedPageFetcher(runtime)
+        val renderedPageFetcher = GeckoRenderedPageFetcher(context.applicationContext, runtime)
         return search(
             rawQuery,
             CatalogPageFetcher { site, url -> fetchSitePage(site, url, executor) },
@@ -182,34 +183,34 @@ object UnifiedCatalogSearch {
         val page = fetched as CatalogFetchOutcome.Page
 
         fun parsePage(page: CatalogFetchOutcome.Page, phase: String): CatalogSiteSearchResult {
-            if (!site.allows(page.url)) return result("failed", "$phase页面最终地址不属于本站允许域名")
-            if (page.code == 429) return result("failed", "$phase页面被网站暂时限制（HTTP 429），请稍后重试")
+            if (!site.allows(page.url)) return result("failed", "${phase}页面最终地址不属于本站允许域名")
+            if (page.code == 429) return result("failed", "${phase}页面被网站暂时限制（HTTP 429），请稍后重试")
             if (page.code != null && page.code !in 200..299) {
-                return result("failed", "$phase页面暂时无法读取（HTTP ${page.code}）")
+                return result("failed", "${phase}页面暂时无法读取（HTTP ${page.code}）")
             }
             val document = try {
                 Jsoup.parse(page.body, page.url)
             } catch (error: Exception) {
-                return result("unknown", "$phase页面解析失败（${error.javaClass.simpleName}: ${error.message.orEmpty().take(120)}）；尚不能判断无结果")
+                return result("unknown", "${phase}页面解析失败（${error.javaClass.simpleName}: ${error.message.orEmpty().take(120)}）；尚不能判断无结果")
             }
             val visibleText = document.body().text()
             if (CHALLENGE.containsMatchIn(document.title() + " " + visibleText)) {
-                return result("action", "$phase页面要求验证；请打开原站完成验证，不能将其误报为无结果")
+                return result("action", "${phase}页面要求验证；请打开原站完成验证，不能将其误报为无结果")
             }
             if (LOGIN.containsMatchIn(document.title() + " " + visibleText.take(1200))) {
-                return result("action", "$phase页面要求登录，尚未取得结果")
+                return result("action", "${phase}页面要求登录，尚未取得结果")
             }
             val explicitEmpty = document.select(".no-results, .no-result, .search-empty, .search-no-results, [data-search-empty=true]")
                 .any { it.text().length < 500 && EMPTY.matches(it.text().trim()) } ||
                 document.select("main h1, main h2, .search-results h1, .search-results h2")
                     .any { it.text().length < 200 && EMPTY.matches(it.text().trim()) }
-            if (explicitEmpty) return result("empty", "$phase页面明确显示没有搜索结果")
+            if (explicitEmpty) return result("empty", "${phase}页面明确显示没有搜索结果")
             val items = document.select(site.links).mapNotNull { anchor ->
                 itemFrom(site, anchor, exactCode)
             }.distinctBy { it.url }.take(MAX_ITEMS)
             when {
-                items.isNotEmpty() -> result("results", "$phase页面识别到 ${items.size} 条首屏结果", items)
-                else -> result("unknown", "$phase页面未识别到结果卡片；不能据此判定无结果")
+                items.isNotEmpty() -> result("results", "${phase}页面识别到 ${items.size} 条首屏结果", items)
+                else -> result("unknown", "${phase}页面未识别到结果卡片；不能据此判定无结果")
             }
         }
 
