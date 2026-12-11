@@ -1,5 +1,6 @@
 package com.example.javbrowser.ech.catalog
 
+import androidx.annotation.SuppressLint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -183,6 +184,8 @@ object UnifiedCatalogSearch {
         }
     }
 
+    // GeckoView documents FETCH_* values as combinable flags; Android lint treats this IntDef as an enum.
+    @SuppressLint("WrongConstant")
     private suspend fun fetchSitePage(
         site: CatalogSearchSite,
         initialUrl: String,
