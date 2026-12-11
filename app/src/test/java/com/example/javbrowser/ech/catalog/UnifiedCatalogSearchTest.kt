@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mozilla.geckoview.WebRequestError
 import java.util.Collections
 
 class UnifiedCatalogSearchTest {
@@ -55,5 +56,127 @@ class UnifiedCatalogSearchTest {
 
         assertTrue(error is IllegalArgumentException)
         assertEquals(0, fetchCount)
+    }
+
+    @Test
+    fun unrecognizedStaticPageUsesTheRenderedGeckoFallback() = runBlocking {
+        val avple = UnifiedCatalogSearch.sites.first { it.id == "avple" }
+        var avpleFallbackCount = 0
+        val response = UnifiedCatalogSearch.search(
+            "FC2 PPV 12345",
+            CatalogPageFetcher { site, url ->
+                CatalogFetchOutcome.Page(200, url, "<html><body><main>shell</main></body></html>")
+            },
+            CatalogPageFetcher { site, url ->
+                if (site.id == avple.id) {
+                    avpleFallbackCount += 1
+                    CatalogFetchOutcome.Page(
+                        null,
+                        url,
+                        "<div class='video-item'><a href='/video/fc2-ppv-12345'><span class='title'>FC2 PPV 12345</span></a></div>"
+                    )
+                } else {
+                    CatalogFetchOutcome.Rejected("not rendered in this test")
+                }
+            }
+        )
+
+        val avpleResult = (0 until response.getJSONArray("results").length())
+            .map { response.getJSONArray("results").getJSONObject(it) }
+            .first { it.getString("id") == "avple" }
+        assertEquals("results", avpleResult.getString("status"))
+        assertEquals(1, avpleResult.getJSONArray("items").length())
+        assertEquals(1, avpleFallbackCount)
+    }
+
+    @Test
+    fun skippedRenderedFallbackRemainsUnknownRatherThanFailureOrEmpty() = runBlocking {
+        val response = UnifiedCatalogSearch.search(
+            "FC2 PPV 12345",
+            CatalogPageFetcher { _, url ->
+                CatalogFetchOutcome.Page(200, url, "<html><body><main>shell</main></body></html>")
+            },
+            CatalogPageFetcher { _, _ ->
+                CatalogFetchOutcome.Skipped("已达到动态渲染回退次数上限")
+            }
+        )
+
+        val results = response.getJSONArray("results")
+        for (index in 0 until results.length()) {
+            val result = results.getJSONObject(index)
+            assertEquals("unknown", result.getString("status"))
+            assertTrue(result.getString("message").contains("尚不能判断无结果"))
+            assertFalse(result.getString("message").contains("动态渲染失败"))
+        }
+    }
+
+    @Test
+    fun geckoConnectionResetIsNotReportedAsAParserFailureOrNoResults() = runBlocking {
+        val reset = WebRequestError(
+            WebRequestError.ERROR_NET_RESET,
+            WebRequestError.ERROR_CATEGORY_NETWORK
+        )
+        var rendered = 0
+        val response = UnifiedCatalogSearch.search(
+            "FC2 PPV 12345",
+            CatalogPageFetcher { _, _ -> throw reset },
+            CatalogPageFetcher { _, url ->
+                rendered += 1
+                CatalogFetchOutcome.Page(null, url, "<html></html>")
+            }
+        )
+
+        assertEquals(0, rendered)
+        val statuses = response.getJSONArray("results")
+        for (index in 0 until statuses.length()) {
+            val result = statuses.getJSONObject(index)
+            assertEquals("failed", result.getString("status"))
+            assertTrue(result.getString("message").contains("连接被重置"))
+            assertTrue(result.getString("message").contains("0x93"))
+            assertTrue(result.getString("message").contains("0x3/network"))
+        }
+    }
+
+    @Test
+    fun dynamicFallbackResetKeepsTheStaticParserAndTransportFailuresDistinct() = runBlocking {
+        val response = UnifiedCatalogSearch.search(
+            "FC2 PPV 12345",
+            CatalogPageFetcher { _, url ->
+                CatalogFetchOutcome.Page(200, url, "<html><body><main>shell</main></body></html>")
+            },
+            CatalogPageFetcher { _, _ ->
+                CatalogFetchOutcome.Rejected("连接被重置（Gecko error=0x93，category=0x3/network）")
+            }
+        )
+
+        val results = response.getJSONArray("results")
+        for (index in 0 until results.length()) {
+            val result = results.getJSONObject(index)
+            assertEquals("failed", result.getString("status"))
+            assertTrue(result.getString("message").contains("静态页面未识别结果卡片"))
+            assertTrue(result.getString("message").contains("0x93"))
+            assertFalse(result.getString("message").contains("没有搜索结果"))
+        }
+    }
+
+    @Test
+    fun explicitEmptyPageDoesNotTriggerRenderedFallback() = runBlocking {
+        var rendered = 0
+        val response = UnifiedCatalogSearch.search(
+            "FC2 PPV 12345",
+            CatalogPageFetcher { _, url ->
+                CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+            },
+            CatalogPageFetcher { _, url ->
+                rendered += 1
+                CatalogFetchOutcome.Page(null, url, "<html></html>")
+            }
+        )
+
+        assertEquals(0, rendered)
+        val results = response.getJSONArray("results")
+        for (index in 0 until results.length()) {
+            assertEquals("empty", results.getJSONObject(index).getString("status"))
+        }
     }
 }

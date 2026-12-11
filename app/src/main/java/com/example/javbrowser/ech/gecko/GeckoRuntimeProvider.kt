@@ -231,13 +231,7 @@ object GeckoRuntimeProvider {
             }
             appendLine("  doh-rollout.mode: ${dohMode(settings)}")
             appendLine("  doh-rollout.uri: \"${settings.dohProviderUrl}\"")
-            appendLine("  network.dns.native_https_query: ${settings.echEnabled}")
-            appendLine("  network.dns.echconfig.enabled: ${settings.echEnabled}")
-            appendLine("  network.dns.http3_echconfig.enabled: ${settings.echEnabled}")
-            appendLine("  network.dns.force_waiting_https_rr: ${settings.echEnabled}")
-            appendLine("  network.dns.echconfig.fallback_to_origin_when_all_failed: ${!settings.echEnabled}")
-            appendLine("  security.tls.ech.grease_http3: ${settings.echEnabled}")
-            appendLine("  security.tls.ech.grease_probability: ${if (settings.echEnabled) 100 else 0}")
+            GeckoEchPolicy.preferences(settings.echEnabled).forEach { appendLine("  $it") }
             appendLine("  privacy.globalprivacycontrol.enabled: ${settings.strictPrivacyEnabled}")
             appendLine("  privacy.query_stripping.enabled: ${settings.strictPrivacyEnabled}")
             appendLine("  privacy.query_stripping.enabled.pbmode: ${settings.strictPrivacyEnabled}")

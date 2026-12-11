@@ -1,18 +1,23 @@
 package com.example.javbrowser.ech.catalog
 
 import android.annotation.SuppressLint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoWebExecutor
 import org.mozilla.geckoview.WebRequest
+import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
@@ -64,8 +69,9 @@ data class CatalogSiteSearchResult(
 
 internal sealed interface CatalogFetchOutcome {
     data class Redirect(val url: String) : CatalogFetchOutcome
-    data class Page(val code: Int, val url: String, val body: String) : CatalogFetchOutcome
+    data class Page(val code: Int?, val url: String, val body: String) : CatalogFetchOutcome
     data class Rejected(val message: String) : CatalogFetchOutcome
+    data class Skipped(val message: String) : CatalogFetchOutcome
 }
 
 internal fun interface CatalogPageFetcher {
@@ -117,10 +123,21 @@ object UnifiedCatalogSearch {
         sites.forEach { site -> put(JSONObject().put("id", site.id).put("name", site.name).put("homeUrl", site.homeUrl)) }
     })
 
-    suspend fun search(rawQuery: String, executor: GeckoWebExecutor): JSONObject =
-        search(rawQuery, CatalogPageFetcher { site, url -> fetchSitePage(site, url, executor) })
+    suspend fun search(rawQuery: String, runtime: GeckoRuntime): JSONObject {
+        val executor = GeckoWebExecutor(runtime)
+        val renderedPageFetcher = GeckoRenderedPageFetcher(runtime)
+        return search(
+            rawQuery,
+            CatalogPageFetcher { site, url -> fetchSitePage(site, url, executor) },
+            renderedPageFetcher
+        )
+    }
 
-    internal suspend fun search(rawQuery: String, pageFetcher: CatalogPageFetcher): JSONObject =
+    internal suspend fun search(
+        rawQuery: String,
+        pageFetcher: CatalogPageFetcher,
+        renderedPageFetcher: CatalogPageFetcher? = null
+    ): JSONObject =
         withContext(Dispatchers.IO) {
             val input = rawQuery.trim().take(160)
             require(input.isNotBlank()) { "请输入关键词或番号" }
@@ -128,7 +145,9 @@ object UnifiedCatalogSearch {
             val term = detectedCode ?: input
             val results = coroutineScope {
                 sites.map { site ->
-                    async(Dispatchers.IO) { searchSite(site, term, detectedCode, pageFetcher) }
+                    async(Dispatchers.IO) {
+                        searchSite(site, term, detectedCode, pageFetcher, renderedPageFetcher)
+                    }
                 }.awaitAll()
             }
             JSONObject().put("query", input).put("normalizedQuery", term)
@@ -140,47 +159,97 @@ object UnifiedCatalogSearch {
         site: CatalogSearchSite,
         term: String,
         exactCode: String?,
-        pageFetcher: CatalogPageFetcher
+        pageFetcher: CatalogPageFetcher,
+        renderedPageFetcher: CatalogPageFetcher?
     ): CatalogSiteSearchResult {
         val url = site.searchUrl(term)
         fun result(status: String, message: String, items: List<CatalogSearchItem> = emptyList()) =
             CatalogSiteSearchResult(site.id, site.name, url, status, message, items)
         if (!site.allows(url)) return result("failed", "搜尋網址不在本站允許網域內")
-        return try {
-            val fetched = pageFetcher.fetch(site, url)
-            if (fetched is CatalogFetchOutcome.Rejected) return result("failed", fetched.message)
-            val page = fetched as CatalogFetchOutcome.Page
-            if (page.code == 429) return result("failed", "网站暂时限制查询（HTTP 429），请稍后重试")
-            if (page.code !in 200..299) return result("failed", "网站暂时无法读取（HTTP ${page.code}）")
-            val document = Jsoup.parse(page.body, page.url)
+        val fetched = try {
+            pageFetcher.fetch(site, url)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            return result("failed", catalogFailureMessage(error))
+        }
+        when (fetched) {
+            is CatalogFetchOutcome.Rejected -> return result("failed", fetched.message)
+            is CatalogFetchOutcome.Skipped -> return result("unknown", fetched.message)
+            is CatalogFetchOutcome.Redirect -> return result("failed", "原站重定向未能安全完成")
+            is CatalogFetchOutcome.Page -> Unit
+        }
+        val page = fetched as CatalogFetchOutcome.Page
+
+        fun parsePage(page: CatalogFetchOutcome.Page, phase: String): CatalogSiteSearchResult {
+            if (!site.allows(page.url)) return result("failed", "$phase页面最终地址不属于本站允许域名")
+            if (page.code == 429) return result("failed", "$phase页面被网站暂时限制（HTTP 429），请稍后重试")
+            if (page.code != null && page.code !in 200..299) {
+                return result("failed", "$phase页面暂时无法读取（HTTP ${page.code}）")
+            }
+            val document = try {
+                Jsoup.parse(page.body, page.url)
+            } catch (error: Exception) {
+                return result("unknown", "$phase页面解析失败（${error.javaClass.simpleName}: ${error.message.orEmpty().take(120)}）；尚不能判断无结果")
+            }
             val visibleText = document.body().text()
             if (CHALLENGE.containsMatchIn(document.title() + " " + visibleText)) {
-                return result("action", "网站要求验证；请打开原站完成验证，不能将其误报为无结果")
+                return result("action", "$phase页面要求验证；请打开原站完成验证，不能将其误报为无结果")
             }
             if (LOGIN.containsMatchIn(document.title() + " " + visibleText.take(1200))) {
-                return result("action", "网站要求登录，尚未取得结果")
+                return result("action", "$phase页面要求登录，尚未取得结果")
             }
             val explicitEmpty = document.select(".no-results, .no-result, .search-empty, .search-no-results, [data-search-empty=true]")
                 .any { it.text().length < 500 && EMPTY.matches(it.text().trim()) } ||
                 document.select("main h1, main h2, .search-results h1, .search-results h2")
                     .any { it.text().length < 200 && EMPTY.matches(it.text().trim()) }
-            if (explicitEmpty) return result("empty", "原站明确显示没有搜索结果")
+            if (explicitEmpty) return result("empty", "$phase页面明确显示没有搜索结果")
             val items = document.select(site.links).mapNotNull { anchor ->
                 itemFrom(site, anchor, exactCode)
             }.distinctBy { it.url }.take(MAX_ITEMS)
             when {
-                items.isNotEmpty() -> result("results", "${items.size} 条首屏结果", items)
-                else -> result("unknown", "没有识别到原站结果卡片；这不代表没有结果")
+                items.isNotEmpty() -> result("results", "$phase页面识别到 ${items.size} 条首屏结果", items)
+                else -> result("unknown", "$phase页面未识别到结果卡片；不能据此判定无结果")
             }
+        }
+
+        val staticResult = parsePage(page, "静态")
+        if (staticResult.status != "unknown" || renderedPageFetcher == null) return staticResult
+
+        val rendered = try {
+            renderedPageFetcher.fetch(site, url)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            result("failed", when (error) {
-                is java.net.UnknownHostException -> "无法解析站点域名"
-                is javax.net.ssl.SSLException -> "安全连接验证失败"
-                is java.net.SocketTimeoutException -> "站点响应超时"
-                else -> "网络或页面解析失败（${error.javaClass.simpleName}${error.message?.takeIf { it.isNotBlank() }?.take(120)?.let { ": $it" }.orEmpty()}）"
-            })
+            return result("failed", "静态页面未识别结果卡片；Gecko 动态渲染失败：${catalogFailureMessage(error)}")
+        }
+        return when (rendered) {
+            is CatalogFetchOutcome.Rejected -> result(
+                "failed",
+                "静态页面未识别结果卡片；Gecko 动态渲染失败：${rendered.message}"
+            )
+            is CatalogFetchOutcome.Skipped -> result(
+                "unknown",
+                "静态页面未识别结果卡片；${rendered.message}，因此尚不能判断无结果"
+            )
+            is CatalogFetchOutcome.Redirect -> result(
+                "failed",
+                "静态页面未识别结果卡片；Gecko 动态渲染返回了未完成的重定向"
+            )
+            is CatalogFetchOutcome.Page -> {
+                val renderedResult = parsePage(rendered, "动态渲染")
+                when (renderedResult.status) {
+                    "unknown" -> result(
+                        "unknown",
+                        "静态与动态渲染页面均未识别到结果卡片；页面结构可能已变化，不能据此判定无结果"
+                    )
+                    "failed" -> result(
+                        "failed",
+                        "静态页面未识别结果卡片；Gecko 动态渲染后仍无法读取：${renderedResult.message}"
+                    )
+                    else -> renderedResult
+                }
+            }
         }
     }
 
@@ -202,7 +271,8 @@ object UnifiedCatalogSearch {
                 .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
                 .cacheMode(WebRequest.CACHE_MODE_NO_STORE)
                 .build()
-            val response = withTimeout(REQUEST_TIMEOUT_MS) {
+            val response = try {
+                withTimeout(REQUEST_TIMEOUT_MS) {
                 // GeckoWebExecutor needs an Android Looper when the request is started.
                 // Search fan-out runs on Dispatchers.IO, so create the Gecko request on main
                 // before awaiting its asynchronous response back on the caller dispatcher.
@@ -214,6 +284,10 @@ object UnifiedCatalogSearch {
                     )
                 }
                 geckoRequest.awaitResponse()
+                }
+            } catch (error: TimeoutCancellationException) {
+                if (!currentCoroutineContext().isActive) throw error
+                return CatalogFetchOutcome.Rejected("Gecko 搜索请求超时（${REQUEST_TIMEOUT_MS / 1000} 秒）")
             }
             val location = response.headers.entries
                 .firstOrNull { it.key.equals("location", ignoreCase = true) }
@@ -243,7 +317,9 @@ object UnifiedCatalogSearch {
                     }
                     currentUrl = outcome.url
                 }
-                is CatalogFetchOutcome.Page, is CatalogFetchOutcome.Rejected -> return outcome
+                is CatalogFetchOutcome.Page,
+                is CatalogFetchOutcome.Rejected,
+                is CatalogFetchOutcome.Skipped -> return outcome
             }
         }
         return CatalogFetchOutcome.Rejected("原站重定向次数超过安全限制")
@@ -349,3 +425,41 @@ private suspend fun GeckoResult<WebResponse>.awaitResponse(): WebResponse =
             }
         )
     }
+
+internal fun catalogFailureMessage(error: Throwable): String {
+    var cause = error
+    while (true) {
+        if (cause is WebRequestError) {
+            val category = when (cause.category) {
+                WebRequestError.ERROR_CATEGORY_NETWORK -> "network"
+                WebRequestError.ERROR_CATEGORY_SECURITY -> "security"
+                WebRequestError.ERROR_CATEGORY_CONTENT -> "content"
+                WebRequestError.ERROR_CATEGORY_URI -> "uri"
+                WebRequestError.ERROR_CATEGORY_PROXY -> "proxy"
+                WebRequestError.ERROR_CATEGORY_SAFEBROWSING -> "safebrowsing"
+                else -> "unknown"
+            }
+            val summary = when (cause.code) {
+                WebRequestError.ERROR_NET_RESET -> "连接被重置"
+                WebRequestError.ERROR_NET_INTERRUPT -> "网络请求中断"
+                WebRequestError.ERROR_NET_TIMEOUT -> "网络请求超时"
+                WebRequestError.ERROR_UNKNOWN_HOST -> "无法解析站点域名"
+                WebRequestError.ERROR_CONNECTION_REFUSED -> "站点拒绝连接"
+                WebRequestError.ERROR_SECURITY_SSL,
+                WebRequestError.ERROR_SECURITY_BAD_CERT -> "TLS 安全连接验证失败"
+                else -> "Gecko 网络请求失败"
+            }
+            return "$summary（Gecko error=0x${cause.code.toString(16)}，category=0x${cause.category.toString(16)}/$category）"
+        }
+        val next = cause.cause ?: break
+        if (next === cause) break
+        cause = next
+    }
+    return when (error) {
+        is java.net.UnknownHostException -> "无法解析站点域名（${error.javaClass.simpleName}）"
+        is javax.net.ssl.SSLException -> "TLS 安全连接失败（${error.javaClass.simpleName}）"
+        is java.net.SocketTimeoutException -> "站点响应超时（${error.javaClass.simpleName}）"
+        is IOException -> "网络读取失败（${error.javaClass.simpleName}${error.message?.takeIf { it.isNotBlank() }?.let { ": ${it.take(120)}"}.orEmpty()}）"
+        else -> "请求失败（${error.javaClass.simpleName}${error.message?.takeIf { it.isNotBlank() }?.let { ": ${it.take(120)}"}.orEmpty()}）"
+    }
+}
