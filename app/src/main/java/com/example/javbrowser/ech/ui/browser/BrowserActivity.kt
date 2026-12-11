@@ -115,6 +115,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoWebExecutor
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebNotification
 import java.util.UUID
@@ -789,7 +790,10 @@ private fun BrowserScreen(
                 val result = GeckoResult<Any>()
                 scope.launch {
                     val response = runCatching {
-                        okData(UnifiedCatalogSearch.search(payload.optString("query")))
+                        okData(UnifiedCatalogSearch.search(
+                            payload.optString("query"),
+                            GeckoWebExecutor(GeckoRuntimeProvider.get(context))
+                        ))
                     }.getOrElse { throwable ->
                         JSONObject().put("ok", false).put("error", throwable.message ?: "搜索失败，请稍后重试")
                     }

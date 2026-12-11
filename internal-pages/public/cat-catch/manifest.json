@@ -47,7 +47,7 @@
     "clipboardRead"
   ],
   "commands": {
-    "_execute_browser_action": {},
+    "_execute_action": {},
     "enable": {
       "description": "__MSG_pause__ / __MSG_enable__"
     },

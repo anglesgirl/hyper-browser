@@ -81,10 +81,34 @@ jobs:
           set -euo pipefail
           repository="app/src/main/java/com/example/javbrowser/ech/extensions/ExtensionRepository.kt"
           activity="app/src/main/java/com/example/javbrowser/ech/ui/browser/BrowserActivity.kt"
+          search="app/src/main/java/com/example/javbrowser/ech/catalog/UnifiedCatalogSearch.kt"
           grep -F 'controller.ensureBuiltIn(assetDirectory, guid)' "$repository"
           grep -F 'listRuntimeExtensions().firstOrNull { it.id == guid }' "$repository"
           grep -F 'app.extensions.installBundledCatCatch()' "$activity"
           grep -F 'app.extensions.installBundledUBlockOrigin()' "$activity"
+          grep -F 'GeckoWebExecutor(GeckoRuntimeProvider.get(context))' "$activity"
+          grep -F 'GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS' "$search"
+          grep -F 'GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS' "$search"
+          grep -F 'WebRequest.CACHE_MODE_NO_STORE' "$search"
+          if grep -Eq 'OkHttpClient|\.newCall\(' "$search"; then
+            echo "Unified catalog search must not create independent HTTP requests" >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          for path in (
+              Path("internal-pages/public/cat-catch/manifest.json"),
+              Path("internal-pages/public/cat-catch/manifest.firefox.json"),
+          ):
+              manifest = json.loads(path.read_text(encoding="utf-8"))
+              assert manifest.get("manifest_version") == 3, f"{path}: expected MV3"
+              assert isinstance(manifest.get("action"), dict), f"{path}: missing action"
+              commands = manifest.get("commands", {})
+              assert "_execute_action" in commands, f"{path}: missing MV3 action command"
+              assert "_execute_browser_action" not in commands, f"{path}: obsolete MV2 action command"
+          PY
 
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --console=plain
@@ -95,6 +119,21 @@ jobs:
           set -euo pipefail
           apk="$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
           test -n "$apk"
+          python3 - "$apk" <<'PY'
+          import json
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              for asset in (
+                  "assets/cat-catch/manifest.json",
+                  "assets/cat-catch/manifest.firefox.json",
+              ):
+                  manifest = json.loads(archive.read(asset))
+                  assert manifest.get("manifest_version") == 3, f"{asset}: expected MV3"
+                  assert "_execute_action" in manifest.get("commands", {}), f"{asset}: missing MV3 action command"
+                  assert "_execute_browser_action" not in manifest.get("commands", {}), f"{asset}: obsolete command remains"
+          PY
           unzip -p "$apk" assets/cat-catch/manifest.json | grep -F '"version": "2.7.4"'
           unzip -p "$apk" assets/cat-catch/manifest.json | grep -F '"id": "xifangczy@gmail.com"'
           unzip -l "$apk" | grep -F 'assets/cat-catch/js/m3u8.js'

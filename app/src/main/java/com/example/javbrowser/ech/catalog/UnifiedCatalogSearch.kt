@@ -4,17 +4,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoWebExecutor
+import org.mozilla.geckoview.WebRequest
+import org.mozilla.geckoview.WebResponse
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.URLEncoder
 import java.util.Locale
-import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /** JavBrowser's original multi-site search directory and first-page parsers. */
 data class CatalogSearchSite(
@@ -52,10 +61,14 @@ data class CatalogSiteSearchResult(
     val items: List<CatalogSearchItem>
 )
 
-private sealed interface CatalogFetchOutcome {
+internal sealed interface CatalogFetchOutcome {
     data class Redirect(val url: String) : CatalogFetchOutcome
     data class Page(val code: Int, val url: String, val body: String) : CatalogFetchOutcome
     data class Rejected(val message: String) : CatalogFetchOutcome
+}
+
+internal fun interface CatalogPageFetcher {
+    suspend fun fetch(site: CatalogSearchSite, initialUrl: String): CatalogFetchOutcome
 }
 
 object UnifiedCatalogSearch {
@@ -97,39 +110,43 @@ object UnifiedCatalogSearch {
             "main a.group[href^=/s/]", "a.group", Regex("/s/[A-Za-z0-9_-]+/?"))
     )
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .callTimeout(14, TimeUnit.SECONDS)
-        .followRedirects(false)
-        .retryOnConnectionFailure(false)
-        .build()
     private val codeRegex = Regex("(?i)(?<![A-Z0-9])(?:FC2[-_ ]*(?:PPV[-_ ]*)?\\d{5,10}|[A-Z]{2,10}[-_ ]?\\d{1,10}(?:-\\d{2,5})?)(?![A-Z0-9])")
 
     fun sitesJson(): JSONObject = JSONObject().put("sites", JSONArray().apply {
         sites.forEach { site -> put(JSONObject().put("id", site.id).put("name", site.name).put("homeUrl", site.homeUrl)) }
     })
 
-    suspend fun search(rawQuery: String): JSONObject = withContext(Dispatchers.IO) {
-        val input = rawQuery.trim().take(160)
-        require(input.isNotBlank()) { "请输入关键词或番号" }
-        val detectedCode = codeRegex.find(input)?.value?.let(::normalizeCode)
-        val term = detectedCode ?: input
-        val results = coroutineScope {
-            sites.map { site -> async(Dispatchers.IO) { searchSite(site, term, detectedCode) } }.awaitAll()
-        }
-        JSONObject().put("query", input).put("normalizedQuery", term)
-            .put("mode", if (detectedCode == null) "keyword" else "code")
-            .put("results", JSONArray().apply { results.forEach { put(it.toJson()) } })
-    }
+    suspend fun search(rawQuery: String, executor: GeckoWebExecutor): JSONObject =
+        search(rawQuery, CatalogPageFetcher { site, url -> fetchSitePage(site, url, executor) })
 
-    private fun searchSite(site: CatalogSearchSite, term: String, exactCode: String?): CatalogSiteSearchResult {
+    internal suspend fun search(rawQuery: String, pageFetcher: CatalogPageFetcher): JSONObject =
+        withContext(Dispatchers.IO) {
+            val input = rawQuery.trim().take(160)
+            require(input.isNotBlank()) { "请输入关键词或番号" }
+            val detectedCode = codeRegex.find(input)?.value?.let(::normalizeCode)
+            val term = detectedCode ?: input
+            val results = coroutineScope {
+                sites.map { site ->
+                    async(Dispatchers.IO) { searchSite(site, term, detectedCode, pageFetcher) }
+                }.awaitAll()
+            }
+            JSONObject().put("query", input).put("normalizedQuery", term)
+                .put("mode", if (detectedCode == null) "keyword" else "code")
+                .put("results", JSONArray().apply { results.forEach { put(it.toJson()) } })
+        }
+
+    private suspend fun searchSite(
+        site: CatalogSearchSite,
+        term: String,
+        exactCode: String?,
+        pageFetcher: CatalogPageFetcher
+    ): CatalogSiteSearchResult {
         val url = site.searchUrl(term)
         fun result(status: String, message: String, items: List<CatalogSearchItem> = emptyList()) =
             CatalogSiteSearchResult(site.id, site.name, url, status, message, items)
         if (!site.allows(url)) return result("failed", "搜尋網址不在本站允許網域內")
         return try {
-            val fetched = fetchSitePage(site, url)
+            val fetched = pageFetcher.fetch(site, url)
             if (fetched is CatalogFetchOutcome.Rejected) return result("failed", fetched.message)
             val page = fetched as CatalogFetchOutcome.Page
             if (page.code == 429) return result("failed", "网站暂时限制查询（HTTP 429），请稍后重试")
@@ -154,50 +171,67 @@ object UnifiedCatalogSearch {
                 items.isNotEmpty() -> result("results", "${items.size} 条首屏结果", items)
                 else -> result("unknown", "没有识别到原站结果卡片；这不代表没有结果")
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             result("failed", when (error) {
                 is java.net.UnknownHostException -> "无法解析站点域名"
                 is javax.net.ssl.SSLException -> "安全连接验证失败"
                 is java.net.SocketTimeoutException -> "站点响应超时"
-                else -> "网络或页面解析失败（${error.javaClass.simpleName}）"
+                else -> "网络或页面解析失败（${error.javaClass.simpleName}${error.message?.takeIf { it.isNotBlank() }?.take(120)?.let { ": $it" }.orEmpty()}）"
             })
         }
     }
 
-    private fun fetchSitePage(site: CatalogSearchSite, initialUrl: String): CatalogFetchOutcome {
+    private suspend fun fetchSitePage(
+        site: CatalogSearchSite,
+        initialUrl: String,
+        executor: GeckoWebExecutor
+    ): CatalogFetchOutcome {
         var currentUrl = initialUrl
         for (redirectCount in 0..MAX_REDIRECTS) {
-            if (!site.allows(currentUrl)) return CatalogFetchOutcome.Rejected("重定向目标不属于本站已允许域名")
-            val request = Request.Builder().url(currentUrl)
+            if (!site.allows(currentUrl)) {
+                return CatalogFetchOutcome.Rejected("重定向目标不属于本站已允许域名")
+            }
+            val request = WebRequest.Builder(currentUrl)
                 .header("User-Agent", USER_AGENT)
                 .header("Accept", "text/html,application/xhtml+xml")
                 .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+                .cacheMode(WebRequest.CACHE_MODE_NO_STORE)
                 .build()
-            val outcome = http.newCall(request).execute().use { response ->
-                val location = response.header("Location")
-                if (response.code in REDIRECT_CODES && !location.isNullOrBlank()) {
-                    val destination = response.request.url.resolve(location)?.toString()
-                        ?: return@use CatalogFetchOutcome.Rejected("原站返回了无效的跳转地址")
-                    if (!site.allows(destination)) {
-                        CatalogFetchOutcome.Rejected("原站跳转到未允许的域名，已在请求前拦截")
-                    } else {
-                        CatalogFetchOutcome.Redirect(destination)
-                    }
+            val response = withTimeout(REQUEST_TIMEOUT_MS) {
+                executor.fetch(
+                    request,
+                    GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS or
+                        GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS
+                ).awaitResponse()
+            }
+            val location = response.headers.entries
+                .firstOrNull { it.key.equals("location", ignoreCase = true) }
+                ?.value
+            val outcome = if (response.statusCode in REDIRECT_CODES && !location.isNullOrBlank()) {
+                response.body?.close()
+                val destination = currentUrl.toHttpUrlOrNull()?.resolve(location)?.toString()
+                    ?: return CatalogFetchOutcome.Rejected("原站返回了无效的跳转地址")
+                if (!site.allows(destination)) {
+                    CatalogFetchOutcome.Rejected("原站跳转到未允许的域名，已在请求前拦截")
                 } else {
-                    val source = response.body?.source()
-                    if (source != null) {
-                        source.request(MAX_BODY_BYTES + 1)
-                        if (source.buffer.size > MAX_BODY_BYTES) {
-                            return@use CatalogFetchOutcome.Rejected("搜索页面超过安全读取大小")
-                        }
-                    }
-                    val body = source?.readByteArray()?.toString(Charsets.UTF_8).orEmpty()
-                    CatalogFetchOutcome.Page(response.code, response.request.url.toString(), body)
+                    CatalogFetchOutcome.Redirect(destination)
                 }
+            } else {
+                response.setReadTimeoutMillis(READ_TIMEOUT_MS)
+                val body = try {
+                    response.body?.use { it.readBoundedText(MAX_BODY_BYTES) }.orEmpty()
+                } catch (_: BodyTooLargeException) {
+                    return CatalogFetchOutcome.Rejected("搜索页面超过安全读取大小")
+                }
+                CatalogFetchOutcome.Page(response.statusCode, currentUrl, body)
             }
             when (outcome) {
                 is CatalogFetchOutcome.Redirect -> {
-                    if (redirectCount == MAX_REDIRECTS) return CatalogFetchOutcome.Rejected("原站重定向次数超过安全限制")
+                    if (redirectCount == MAX_REDIRECTS) {
+                        return CatalogFetchOutcome.Rejected("原站重定向次数超过安全限制")
+                    }
                     currentUrl = outcome.url
                 }
                 is CatalogFetchOutcome.Page, is CatalogFetchOutcome.Rejected -> return outcome
@@ -257,12 +291,52 @@ object UnifiedCatalogSearch {
                 .put("tags", JSONArray(item.tags))) }
         })
 
+    private fun InputStream.readBoundedText(maxBytes: Long): String {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0L
+        while (true) {
+            val remaining = maxBytes - total + 1
+            val requested = minOf(buffer.size.toLong(), remaining).toInt()
+            val count = read(buffer, 0, requested)
+            if (count < 0) break
+            total += count
+            if (total > maxBytes) throw BodyTooLargeException()
+            output.write(buffer, 0, count)
+        }
+        return output.toByteArray().toString(Charsets.UTF_8)
+    }
+
     private const val MAX_BODY_BYTES = 2L * 1024 * 1024
     private const val MAX_REDIRECTS = 5
     private const val MAX_ITEMS = 30
+    private const val REQUEST_TIMEOUT_MS = 14_000L
+    private const val READ_TIMEOUT_MS = 12_000L
     private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
     private val CHALLENGE = Regex("just a moment|checking your browser|verify (?:that )?you are human|access denied|已被封鎖|驗證您是人類|確認您是真人", RegexOption.IGNORE_CASE)
     private val LOGIN = Regex("sign in to continue|login to continue|請先登入|请先登录|需要登入", RegexOption.IGNORE_CASE)
     private val EMPTY = Regex("^(?:no (?:matching )?(?:search )?results?(?: found)?|nothing found|沒有(?:找到)?(?:符合)?(?:搜尋|搜索)?結果|未找到相關結果|該当する結果はありません)[.!。！]*$", RegexOption.IGNORE_CASE)
     private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
 }
+
+private class BodyTooLargeException : IOException()
+
+private suspend fun GeckoResult<WebResponse>.awaitResponse(): WebResponse =
+    suspendCancellableCoroutine { continuation ->
+        accept(
+            { response ->
+                if (continuation.isActive) {
+                    continuation.resume(response ?: error("GeckoView returned no response."))
+                } else {
+                    runCatching { response?.body?.close() }
+                }
+            },
+            { error ->
+                if (continuation.isActive) {
+                    continuation.resumeWithException(
+                        error ?: IllegalStateException("GeckoView request failed.")
+                    )
+                }
+            }
+        )
+    }
