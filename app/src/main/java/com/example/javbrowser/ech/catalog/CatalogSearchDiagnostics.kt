@@ -45,6 +45,49 @@ internal fun catalogBuildMetadata(
     .put("gitCommitSha", gitCommitSha?.takeIf(String::isNotBlank) ?: "unknown")
     .put("githubActionsRunId", githubActionsRunId?.takeIf(String::isNotBlank) ?: "unknown")
 
+internal data class CatalogTransportObservation(
+    val secureConnection: Boolean? = null,
+    val serverCertificateAvailable: Boolean? = null
+)
+
+internal fun catalogTransportDiagnostics(
+    phase: String,
+    responseReceived: Boolean,
+    observation: CatalogTransportObservation? = null,
+    redirectCount: Int = 0
+): JSONObject {
+    val source = when (phase) {
+        "static" -> "GeckoWebExecutor.WebResponse"
+        "rendered" -> "GeckoSession navigation callbacks"
+        else -> "unknown"
+    }
+    val limitation = when (phase) {
+        "static" -> "GeckoView 151 WebResponse exposes isSecure and certificate, but not the negotiated HTTP protocol, TLS version/cipher suite, or ECH handshake outcome."
+        "rendered" -> "GeckoView 151 GeckoSession navigation callbacks do not expose the negotiated HTTP protocol, TLS version/cipher suite, or ECH handshake outcome."
+        else -> "No per-request transport negotiation metadata is exposed for this fetch phase."
+    }
+    return JSONObject()
+        .put("metadataSource", source)
+        .put("responseReceived", responseReceived)
+        .put("metadataScope", when {
+            !responseReceived -> "no_response"
+            redirectCount > 0 -> "final_response_only"
+            else -> "response"
+        })
+        .put("httpProtocol", "unknown")
+        .put("tlsVersion", "unknown")
+        .put("tlsCipherSuite", "unknown")
+        .put("echStatus", "unknown")
+        .put("ech", JSONObject()
+            .put("clientHelloEchOffered", "unknown")
+            .put("accepted", "unknown")
+            .put("rejected", "unknown")
+            .put("unavailableReason", limitation))
+        .put("secureConnection", observation?.secureConnection ?: "unknown")
+        .put("serverCertificateAvailable", observation?.serverCertificateAvailable ?: "unknown")
+        .put("unavailableReason", limitation)
+}
+
 internal class CatalogSiteDiagnosticTrace(
     private val site: CatalogSearchSite,
     private val query: String,
@@ -64,13 +107,20 @@ internal class CatalogSiteDiagnosticTrace(
         contentType: String? = null,
         redirectCount: Int = 0,
         message: String? = null,
-        error: Throwable? = null
+        error: Throwable? = null,
+        transportObservation: CatalogTransportObservation? = null
     ) {
         val event = JSONObject()
             .put("phase", phase)
             .put("outcome", outcome)
             .put("durationMs", durationMs.coerceAtLeast(0))
             .put("requestedUrl", redactCatalogUrl(requestedUrl, query))
+            .put("transport", catalogTransportDiagnostics(
+                phase = phase,
+                responseReceived = outcome == "page" || outcome == "redirect",
+                observation = transportObservation,
+                redirectCount = redirectCount
+            ))
         finalUrl?.let { event.put("finalUrl", redactCatalogUrl(it, query)) }
         statusCode?.let { event.put("httpStatus", it) }
         contentType?.let { event.put("contentType", it.take(120)) }

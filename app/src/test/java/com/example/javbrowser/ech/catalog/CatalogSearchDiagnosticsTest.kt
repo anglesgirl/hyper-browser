@@ -38,6 +38,7 @@ class CatalogSearchDiagnosticsTest {
         val reportText = CatalogDiagnosticStore.get(runId)
         assertNotNull(reportText)
         val report = JSONObject(reportText!!)
+        assertEquals(2, report.getInt("schemaVersion"))
         val build = report.getJSONObject("build")
         assertEquals("2.1.0-beta.5", build.getString("versionName"))
         assertEquals(123456L, build.getLong("versionCode"))
@@ -55,6 +56,14 @@ class CatalogSearchDiagnosticsTest {
         assertEquals("text/html; charset=utf-8", fetch.getString("contentType"))
         assertTrue(fetch.has("durationMs"))
         assertTrue(fetch.has("bodySha256"))
+        val transport = fetch.getJSONObject("transport")
+        assertEquals("unknown", transport.getString("httpProtocol"))
+        assertEquals("unknown", transport.getString("tlsVersion"))
+        assertEquals("unknown", transport.getString("tlsCipherSuite"))
+        assertEquals("unknown", transport.getString("echStatus"))
+        assertEquals("unknown", transport.getJSONObject("ech").getString("clientHelloEchOffered"))
+        assertEquals("unknown", transport.getJSONObject("ech").getString("accepted"))
+        assertEquals("unknown", transport.getJSONObject("ech").getString("rejected"))
         assertEquals("results", parse.getString("outcome"))
         assertEquals(1, parse.getInt("selectorMatchCount"))
         assertEquals(1, parse.getInt("candidateCardCount"))
@@ -63,6 +72,27 @@ class CatalogSearchDiagnosticsTest {
         assertFalse(reportText.contains(resultTitle))
         assertFalse(reportText.contains(resultPath))
         assertFalse(reportText.contains("<div"))
+    }
+
+    @Test
+    fun transportDiagnosticsKeepObservedSecuritySeparateFromUnknownNegotiation() {
+        val transport = catalogTransportDiagnostics(
+            phase = "static",
+            responseReceived = true,
+            observation = CatalogTransportObservation(
+                secureConnection = true,
+                serverCertificateAvailable = true
+            )
+        )
+
+        assertEquals("GeckoWebExecutor.WebResponse", transport.getString("metadataSource"))
+        assertEquals(true, transport.get("secureConnection"))
+        assertEquals(true, transport.get("serverCertificateAvailable"))
+        assertEquals("unknown", transport.getString("httpProtocol"))
+        assertEquals("unknown", transport.getString("tlsVersion"))
+        assertEquals("unknown", transport.getString("tlsCipherSuite"))
+        assertEquals("unknown", transport.getString("echStatus"))
+        assertTrue(transport.getString("unavailableReason").contains("ECH handshake outcome"))
     }
 
     @Test
@@ -144,6 +174,8 @@ class CatalogSearchDiagnosticsTest {
 
         assertEquals("timeout", fetch.getString("outcome"))
         assertTrue(fetch.getString("message").contains("超时"))
+        assertFalse(fetch.getJSONObject("transport").getBoolean("responseReceived"))
+        assertEquals("unknown", fetch.getJSONObject("transport").getString("echStatus"))
         assertEquals("failed", whos.getString("finalStatus"))
         assertFalse(fetch.getString("outcome").contains("empty"))
     }

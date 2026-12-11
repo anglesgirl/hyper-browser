@@ -131,7 +131,8 @@ internal sealed interface CatalogFetchOutcome {
         val body: String,
         val contentType: String? = null,
         val redirectCount: Int = 0,
-        val redirectAlias: String? = null
+        val redirectAlias: String? = null,
+        val transportObservation: CatalogTransportObservation = CatalogTransportObservation()
     ) : CatalogFetchOutcome
     data class Rejected(val message: String, val error: Throwable? = null) : CatalogFetchOutcome
     data class Skipped(val message: String) : CatalogFetchOutcome
@@ -283,7 +284,7 @@ object UnifiedCatalogSearch {
                 }
             }
             val diagnosticReport = JSONObject()
-                .put("schemaVersion", 1)
+                .put("schemaVersion", 2)
                 .put("runId", runId)
                 .put("startedAtEpochMs", startedAt)
                 .put("startedAtUtc", Instant.ofEpochMilli(startedAt).toString())
@@ -352,7 +353,8 @@ object UnifiedCatalogSearch {
             .put("renderedTransport", "private GeckoSession on the same GeckoRuntime")
             .put("anonymousStaticRequests", true)
             .put("dohEnabled", settings.dohEnabled)
-            .put("echEnabled", settings.echEnabled)
+            .put("echPreferenceEnabled", settings.echEnabled)
+            .put("echPreferenceMeaning", "configured preference only; not evidence that ECH was negotiated")
             .put("httpsOnlyEnabled", settings.httpsOnlyEnabled)
             .put("echFallbackToOriginWhenAllFailed", !settings.echEnabled)
     }
@@ -414,7 +416,8 @@ object UnifiedCatalogSearch {
                     contentType = (outcome as? CatalogFetchOutcome.Page)?.contentType,
                     redirectCount = (outcome as? CatalogFetchOutcome.Page)?.redirectCount ?: 0,
                     message = outcome.diagnosticMessage(),
-                    error = (outcome as? CatalogFetchOutcome.Rejected)?.error
+                    error = (outcome as? CatalogFetchOutcome.Rejected)?.error,
+                    transportObservation = (outcome as? CatalogFetchOutcome.Page)?.transportObservation
                 )
             }
         } catch (error: CancellationException) {
@@ -586,7 +589,8 @@ object UnifiedCatalogSearch {
                     contentType = (outcome as? CatalogFetchOutcome.Page)?.contentType,
                     redirectCount = (outcome as? CatalogFetchOutcome.Page)?.redirectCount ?: 0,
                     message = outcome.diagnosticMessage(),
-                    error = (outcome as? CatalogFetchOutcome.Rejected)?.error
+                    error = (outcome as? CatalogFetchOutcome.Rejected)?.error,
+                    transportObservation = (outcome as? CatalogFetchOutcome.Page)?.transportObservation
                 )
             }
         } catch (error: CancellationException) {
@@ -713,7 +717,11 @@ object UnifiedCatalogSearch {
                     body,
                     contentType = contentType,
                     redirectCount = redirectCount,
-                    redirectAlias = redirectAlias
+                    redirectAlias = redirectAlias,
+                    transportObservation = CatalogTransportObservation(
+                        secureConnection = response.isSecure,
+                        serverCertificateAvailable = response.certificate != null
+                    )
                 )
             }
             when (outcome) {
