@@ -32,6 +32,19 @@ internal object CatalogDiagnosticStore {
     fun get(runId: String): String? = synchronized(reports) { reports[runId] }
 }
 
+internal fun catalogBuildMetadata(
+    applicationId: String,
+    versionName: String?,
+    versionCode: Long,
+    gitCommitSha: String?,
+    githubActionsRunId: String?
+): JSONObject = JSONObject()
+    .put("applicationId", applicationId)
+    .put("versionName", versionName?.takeIf(String::isNotBlank) ?: "unknown")
+    .put("versionCode", versionCode)
+    .put("gitCommitSha", gitCommitSha?.takeIf(String::isNotBlank) ?: "unknown")
+    .put("githubActionsRunId", githubActionsRunId?.takeIf(String::isNotBlank) ?: "unknown")
+
 internal class CatalogSiteDiagnosticTrace(
     private val site: CatalogSearchSite,
     private val query: String,

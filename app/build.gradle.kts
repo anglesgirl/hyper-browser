@@ -12,6 +12,10 @@ fun pnpmCommand(vararg args: String): List<String> {
         command
     }
 }
+fun buildConfigString(value: String): String =
+    "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+val diagnosticGitCommitSha = System.getenv("GITHUB_SHA").orEmpty().ifBlank { "unknown" }
+val diagnosticGithubActionsRunId = System.getenv("GITHUB_RUN_ID").orEmpty().ifBlank { "unknown" }
 
 android {
     namespace = "com.example.javbrowser.ech"
@@ -24,6 +28,8 @@ android {
         // versionCode 按构建时间递增，确保每次 CI 构建都能被旧版检测到更新
         versionCode = (System.currentTimeMillis() / 1000 / 60).toInt() - 29000000
         versionName = "2.1.0-beta.5"
+        buildConfigField("String", "GIT_COMMIT_SHA", buildConfigString(diagnosticGitCommitSha))
+        buildConfigField("String", "GITHUB_ACTIONS_RUN_ID", buildConfigString(diagnosticGithubActionsRunId))
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -44,6 +50,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     androidResources {

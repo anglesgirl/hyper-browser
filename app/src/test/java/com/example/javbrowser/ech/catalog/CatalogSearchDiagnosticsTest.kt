@@ -24,13 +24,25 @@ class CatalogSearchDiagnosticsTest {
                     "<html><body><main>no recognized cards</main></body></html>"
                 }
                 CatalogFetchOutcome.Page(200, url, body, contentType = "text/html; charset=utf-8")
-            }
+            },
+            buildMetadata = catalogBuildMetadata(
+                "com.example.javbrowser.ech",
+                "2.1.0-beta.5",
+                123456L,
+                "abcdef0123456789",
+                "48749466826"
+            )
         )
 
         val runId = response.getString("diagnosticRunId")
         val reportText = CatalogDiagnosticStore.get(runId)
         assertNotNull(reportText)
         val report = JSONObject(reportText!!)
+        val build = report.getJSONObject("build")
+        assertEquals("2.1.0-beta.5", build.getString("versionName"))
+        assertEquals(123456L, build.getLong("versionCode"))
+        assertEquals("abcdef0123456789", build.getString("gitCommitSha"))
+        assertEquals("48749466826", build.getString("githubActionsRunId"))
         assertEquals(query, report.getJSONObject("search").getString("query"))
         val sites = report.getJSONArray("sites")
         val avple = (0 until sites.length())
@@ -51,6 +63,20 @@ class CatalogSearchDiagnosticsTest {
         assertFalse(reportText.contains(resultTitle))
         assertFalse(reportText.contains(resultPath))
         assertFalse(reportText.contains("<div"))
+    }
+
+    @Test
+    fun missingCiBuildIdentityIsMarkedUnknown() {
+        val build = catalogBuildMetadata(
+            "com.example.javbrowser.ech",
+            "2.1.0-beta.5",
+            123456L,
+            null,
+            ""
+        )
+
+        assertEquals("unknown", build.getString("gitCommitSha"))
+        assertEquals("unknown", build.getString("githubActionsRunId"))
     }
 
     @Test

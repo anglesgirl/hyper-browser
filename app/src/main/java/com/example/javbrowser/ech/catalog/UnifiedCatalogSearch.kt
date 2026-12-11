@@ -3,6 +3,7 @@ package com.example.javbrowser.ech.catalog
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
+import com.example.javbrowser.ech.BuildConfig
 import com.example.javbrowser.ech.browser.BrowserProfileStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -143,7 +144,8 @@ object UnifiedCatalogSearch {
             rawQuery,
             CatalogPageFetcher { site, url -> fetchSitePage(site, url, executor) },
             renderedPageFetcher,
-            diagnosticEnvironment(context.applicationContext)
+            diagnosticEnvironment(context.applicationContext),
+            diagnosticBuildMetadata(context.applicationContext)
         )
     }
 
@@ -151,7 +153,8 @@ object UnifiedCatalogSearch {
         rawQuery: String,
         pageFetcher: CatalogPageFetcher,
         renderedPageFetcher: CatalogPageFetcher? = null,
-        diagnosticEnvironment: JSONObject = JSONObject()
+        diagnosticEnvironment: JSONObject = JSONObject(),
+        buildMetadata: JSONObject = JSONObject()
     ): JSONObject {
         val startedAt = System.currentTimeMillis()
         val startedNanos = System.nanoTime()
@@ -184,6 +187,7 @@ object UnifiedCatalogSearch {
                     .put("query", input)
                     .put("normalizedQuery", term)
                     .put("mode", mode))
+                .put("build", buildMetadata)
                 .put("runtime", diagnosticEnvironment)
                 .put("statusSummary", statusSummary)
                 .put("sites", JSONArray().apply {
@@ -217,6 +221,22 @@ object UnifiedCatalogSearch {
             .put("echEnabled", settings.echEnabled)
             .put("httpsOnlyEnabled", settings.httpsOnlyEnabled)
             .put("echFallbackToOriginWhenAllFailed", !settings.echEnabled)
+    }
+
+    private fun diagnosticBuildMetadata(context: Context): JSONObject {
+        val packageInfo = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }.getOrNull()
+        val versionCode = packageInfo?.let {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) it.longVersionCode else it.versionCode.toLong()
+        } ?: 0L
+        return catalogBuildMetadata(
+            applicationId = context.packageName,
+            versionName = packageInfo?.versionName,
+            versionCode = versionCode,
+            gitCommitSha = BuildConfig.GIT_COMMIT_SHA,
+            githubActionsRunId = BuildConfig.GITHUB_ACTIONS_RUN_ID
+        )
     }
 
     private suspend fun searchSite(
