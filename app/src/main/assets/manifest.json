@@ -1,10 +1,10 @@
 {
   "manifest_version": 2,
-  "name": "AO3 Reader Internal Pages",
-  "version": "1.38",
+  "name": "JavBrowser ECH Media Sniffer",
+  "version": "1.40",
   "browser_specific_settings": {
     "gecko": {
-      "id": "hyper-browser-internal@dadigua.com"
+      "id": "javbrowser-ech-media@anglesgirl.com"
     }
   },
   "permissions": [
@@ -12,33 +12,25 @@
     "nativeMessagingFromContent",
     "geckoViewAddons",
     "alarms",
-    "storage"
+    "storage",
+    "webRequest",
+    "<all_urls>"
   ],
   "background": {
     "page": "background.html"
   },
   "content_scripts": [
     {
-      "matches": [
-        "https://archiveofourown.org/*",
-        "https://*.archiveofourown.org/*",
-        "https://archiveofourown.gay/*",
-        "https://*.archiveofourown.gay/*"
-      ],
+      "matches": ["<all_urls>"],
       "js": ["scroll-restoration-content.js", "ime-focus-reveal-content.js"],
       "run_at": "document_start",
       "all_frames": true
     },
     {
-      "matches": [
-        "https://archiveofourown.org/*",
-        "https://*.archiveofourown.org/*",
-        "https://archiveofourown.gay/*",
-        "https://*.archiveofourown.gay/*"
-      ],
-      "js": ["reader-content.js"],
+      "matches": ["<all_urls>"],
+      "js": ["media-sniffer.js"],
       "run_at": "document_idle",
-      "all_frames": false
+      "all_frames": true
     }
   ]
 }

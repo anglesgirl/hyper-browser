@@ -37,6 +37,7 @@ object HyperBridge {
         "catalog.sites",
         "catalog.search",
         "catalog.diagnostics.export",
+        "catalog.diagnostics.traceProbe",
         "catalog.rankings",
         "catcatch.state",
         "settings.searchEngine.update",

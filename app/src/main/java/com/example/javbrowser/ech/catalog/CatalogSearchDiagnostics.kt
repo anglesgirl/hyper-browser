@@ -30,6 +30,116 @@ internal object CatalogDiagnosticStore {
     }
 
     fun get(runId: String): String? = synchronized(reports) { reports[runId] }
+
+    fun siteHost(runId: String, siteId: String): String? = synchronized(reports) {
+        val report = reports[runId]?.let { JSONObject(it) } ?: return@synchronized null
+        val sites = report.optJSONArray("sites") ?: return@synchronized null
+        (0 until sites.length())
+            .mapNotNull(sites::optJSONObject)
+            .firstOrNull { it.optString("siteId") == siteId }
+            ?.optString("host")
+            ?.takeIf(String::isNotBlank)
+    }
+
+    fun attachCloudflareTraceProbe(runId: String, siteId: String, probe: JSONObject): Boolean = synchronized(reports) {
+        val report = reports[runId]?.let { JSONObject(it) } ?: return@synchronized false
+        val sites = report.optJSONArray("sites") ?: return@synchronized false
+        val site = (0 until sites.length())
+            .mapNotNull(sites::optJSONObject)
+            .firstOrNull { it.optString("siteId") == siteId }
+            ?: return@synchronized false
+        site.put("cloudflareTraceProbe", probe)
+        reports[runId] = report.toString(2)
+        true
+    }
+}
+
+internal fun catalogCloudflareTraceProbeState(
+    status: String,
+    targetHost: String,
+    requestSent: Boolean,
+    reason: String
+): JSONObject = JSONObject()
+    .put("status", status)
+    .put("requestSent", requestSent)
+    .put("targetHost", targetHost)
+    .put("requestPath", "/cdn-cgi/trace")
+    .put("source", "JavBrowser GeckoWebExecutor.WebResponse for an additional anonymous HTTPS GET")
+    .put("scope", "trace_request_only; does_not_describe_original_search_fetch")
+    .put("reason", reason)
+    .put("traceFields", JSONObject.NULL)
+
+internal fun catalogCloudflareTraceProbeResponse(
+    targetHost: String,
+    statusCode: Int,
+    redirected: Boolean,
+    secure: Boolean,
+    serverHeader: String?,
+    cfRayHeaderPresent: Boolean,
+    contentType: String?,
+    body: String
+): JSONObject {
+    fun normalizedHost(value: String?): String = value.orEmpty().trim().trimEnd('.').lowercase(Locale.ROOT)
+    fun safeField(value: String?): String? = value?.trim()?.takeIf {
+        it.length in 1..64 && it.matches(Regex("[A-Za-z0-9._/-]+"))
+    }
+
+    val values = body.lineSequence().mapNotNull { line ->
+        val separator = line.indexOf('=')
+        if (separator <= 0) null else line.substring(0, separator).trim() to line.substring(separator + 1).trim()
+    }.toMap()
+    val targetMatches = normalizedHost(values["h"]) == normalizedHost(targetHost)
+    val contentTypeIsPlainText = contentType?.substringBefore(';')?.trim()
+        ?.equals("text/plain", ignoreCase = true) == true
+    val responseIsCloudflareTrace = statusCode == 200 && !redirected && secure &&
+        serverHeader?.trim().equals("cloudflare", ignoreCase = true) && cfRayHeaderPresent &&
+        contentTypeIsPlainText && targetMatches
+    val evidence = JSONObject()
+        .put("httpStatus200", statusCode == 200)
+        .put("httpsSecure", secure)
+        .put("serverHeaderCloudflare", serverHeader?.trim().equals("cloudflare", ignoreCase = true))
+        .put("cfRayHeaderPresent", cfRayHeaderPresent)
+        .put("contentTypeTextPlain", contentTypeIsPlainText)
+        .put("traceHostMatchesTarget", targetMatches)
+        .put("responseNotRedirected", !redirected && statusCode !in setOf(300, 301, 302, 303, 307, 308))
+
+    if (statusCode >= 500 || (statusCode in 400..499 && statusCode !in setOf(404, 405, 410))) {
+        return catalogCloudflareTraceProbeState(
+            "probe_failed", targetHost, true, "目标站 trace 请求返回 HTTP $statusCode。"
+        ).put("httpStatus", statusCode).put("cloudflareEvidence", evidence)
+    }
+    if (!responseIsCloudflareTrace) {
+        return catalogCloudflareTraceProbeState(
+            "not_supported", targetHost, true,
+            "未能验证这是目标主机提供的 Cloudflare trace 响应；未记录 trace 字段。"
+        ).put("httpStatus", statusCode).put("cloudflareEvidence", evidence)
+    }
+
+    val sni = safeField(values["sni"])
+    if (sni == null) {
+        return catalogCloudflareTraceProbeState(
+            "not_supported", targetHost, true, "已确认 Cloudflare 响应，但 trace 未提供可读取的 sni 字段。"
+        ).put("httpStatus", statusCode).put("cloudflareEvidence", evidence)
+    }
+
+    evidence.put("traceHost", values["h"])
+    val traceFields = JSONObject()
+        .put("sni", sni)
+        .put("http", safeField(values["http"]) ?: "unknown")
+        .put("tls", safeField(values["tls"]) ?: "unknown")
+        .put("colo", safeField(values["colo"]) ?: "unknown")
+        .put("kex", safeField(values["kex"]) ?: "unknown")
+    return JSONObject()
+        .put("status", "reported")
+        .put("requestSent", true)
+        .put("targetHost", targetHost)
+        .put("requestPath", "/cdn-cgi/trace")
+        .put("source", "JavBrowser GeckoWebExecutor.WebResponse for an additional anonymous HTTPS GET")
+        .put("scope", "trace_request_only; does_not_describe_original_search_fetch")
+        .put("httpStatus", statusCode)
+        .put("cloudflareEvidence", evidence)
+        .put("traceFields", traceFields)
+        .put("reason", "Cloudflare trace fields apply only to this additional trace request.")
 }
 
 internal fun catalogBuildMetadata(
@@ -144,6 +254,10 @@ internal class CatalogSiteDiagnosticTrace(
         .put("host", effectiveHost)
         .put("searchUrl", redactCatalogUrl(searchUrl, query))
         .put("finalStatus", status)
+        .put("cloudflareTraceProbe", catalogCloudflareTraceProbeState(
+            "not_tested", effectiveHost, false,
+            "用户尚未启动此站点的单独 Cloudflare trace 测试；搜索过程中不会自动请求。"
+        ))
         .put("fetches", fetches)
         .put("parses", parses)
 }

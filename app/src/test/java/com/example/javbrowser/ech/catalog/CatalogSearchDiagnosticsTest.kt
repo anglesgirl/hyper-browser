@@ -38,7 +38,7 @@ class CatalogSearchDiagnosticsTest {
         val reportText = CatalogDiagnosticStore.get(runId)
         assertNotNull(reportText)
         val report = JSONObject(reportText!!)
-        assertEquals(2, report.getInt("schemaVersion"))
+        assertEquals(3, report.getInt("schemaVersion"))
         val build = report.getJSONObject("build")
         assertEquals("2.1.0-beta.5", build.getString("versionName"))
         assertEquals(123456L, build.getLong("versionCode"))
@@ -49,9 +49,12 @@ class CatalogSearchDiagnosticsTest {
         val avple = (0 until sites.length())
             .map { sites.getJSONObject(it) }
             .first { it.getString("siteId") == "avple" }
+        val traceProbe = avple.getJSONObject("cloudflareTraceProbe")
         val fetch = avple.getJSONArray("fetches").getJSONObject(0)
         val parse = avple.getJSONArray("parses").getJSONObject(0)
 
+        assertEquals("not_tested", traceProbe.getString("status"))
+        assertEquals(false, traceProbe.getBoolean("requestSent"))
         assertEquals("page", fetch.getString("outcome"))
         assertEquals("text/html; charset=utf-8", fetch.getString("contentType"))
         assertTrue(fetch.has("durationMs"))
@@ -135,6 +138,89 @@ class CatalogSearchDiagnosticsTest {
             "美少"
         )
         assertEquals("https://catalog.example/search/%7Bquery%7D", redactedSearchUrl)
+    }
+
+    @Test
+    fun cloudflareTraceReportsSelectedFieldsForVerifiedSameHostOnly() {
+        val probe = catalogCloudflareTraceProbeResponse(
+            targetHost = "missav.ws",
+            statusCode = 200,
+            redirected = false,
+            secure = true,
+            serverHeader = "cloudflare",
+            cfRayHeaderPresent = true,
+            contentType = "text/plain; charset=UTF-8",
+            body = "h=missav.ws\nsni=encrypted\nhttp=http/3\ntls=TLSv1.3\ncolo=LAX\nkex=X25519\nip=203.0.113.8\nuag=private-agent"
+        )
+
+        assertEquals("reported", probe.getString("status"))
+        assertEquals("missav.ws", probe.getString("targetHost"))
+        assertTrue(probe.getString("scope").contains("trace_request_only"))
+        val fields = probe.getJSONObject("traceFields")
+        assertEquals("encrypted", fields.getString("sni"))
+        assertEquals("http/3", fields.getString("http"))
+        assertEquals("TLSv1.3", fields.getString("tls"))
+        assertEquals("LAX", fields.getString("colo"))
+        assertEquals("X25519", fields.getString("kex"))
+        assertFalse(probe.toString().contains("203.0.113.8"))
+        assertFalse(probe.toString().contains("private-agent"))
+    }
+
+    @Test
+    fun nonCloudflareOrMismatchedTraceIsNotSupportedAndDoesNotExposeFields() {
+        val nonCloudflare = catalogCloudflareTraceProbeResponse(
+            targetHost = "missav.ws",
+            statusCode = 200,
+            redirected = false,
+            secure = true,
+            serverHeader = "nginx",
+            cfRayHeaderPresent = false,
+            contentType = "text/plain",
+            body = "h=missav.ws\nsni=encrypted\nhttp=http/3"
+        )
+        val otherHost = catalogCloudflareTraceProbeResponse(
+            targetHost = "missav.ws",
+            statusCode = 200,
+            redirected = false,
+            secure = true,
+            serverHeader = "cloudflare",
+            cfRayHeaderPresent = true,
+            contentType = "text/plain",
+            body = "h=another.example\nsni=encrypted\nhttp=http/3"
+        )
+
+        assertEquals("not_supported", nonCloudflare.getString("status"))
+        assertTrue(nonCloudflare.isNull("traceFields"))
+        assertEquals("not_supported", otherHost.getString("status"))
+        assertTrue(otherHost.isNull("traceFields"))
+    }
+
+    @Test
+    fun serverFailureIsRecordedAsProbeFailed() {
+        val probe = catalogCloudflareTraceProbeResponse(
+            targetHost = "missav.ws",
+            statusCode = 503,
+            redirected = false,
+            secure = true,
+            serverHeader = "cloudflare",
+            cfRayHeaderPresent = true,
+            contentType = "text/plain",
+            body = "sni=encrypted"
+        )
+        val forbidden = catalogCloudflareTraceProbeResponse(
+            targetHost = "missav.ws",
+            statusCode = 403,
+            redirected = false,
+            secure = true,
+            serverHeader = "cloudflare",
+            cfRayHeaderPresent = true,
+            contentType = "text/plain",
+            body = "access denied"
+        )
+
+        assertEquals("probe_failed", probe.getString("status"))
+        assertTrue(probe.isNull("traceFields"))
+        assertEquals("probe_failed", forbidden.getString("status"))
     }
 
     @Test

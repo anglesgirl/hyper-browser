@@ -192,6 +192,113 @@ object UnifiedCatalogSearch {
         }
     })
 
+    suspend fun probeCloudflareTrace(
+        runId: String,
+        siteId: String,
+        context: Context,
+        runtime: GeckoRuntime
+    ): JSONObject =
+        withContext(Dispatchers.IO) {
+            val site = sites.firstOrNull { it.id == siteId }
+                ?: throw IllegalArgumentException("诊断记录中没有该站点。")
+            val targetHost = CatalogDiagnosticStore.siteHost(runId, siteId)
+                ?: throw IllegalArgumentException("诊断记录已过期，请重新搜索后再测。")
+            val targetUrl = "https://$targetHost/cdn-cgi/trace"
+            val savedAlias = CatalogSiteDomainStore.load(context.applicationContext)[site.domainKey]
+                ?.takeIf { candidate ->
+                    site.allows("https://$candidate/") || site.redirectAlias("https://$candidate/") == candidate
+                }
+            val siteForSearch = site.withCurrentHost(savedAlias)
+            val result = if (!siteForSearch.allows(targetUrl)) {
+                catalogCloudflareTraceProbeState(
+                    "not_supported", targetHost, false,
+                    "目标主机不在该目录站点允许的 HTTPS 域名范围内；未发送请求。"
+                )
+            } else {
+                val startedNanos = System.nanoTime()
+                try {
+                    fetchCloudflareTrace(targetHost, targetUrl, GeckoWebExecutor(runtime))
+                } catch (error: TimeoutCancellationException) {
+                    if (!currentCoroutineContext().isActive) throw error
+                    catalogCloudflareTraceProbeState(
+                        "probe_failed", targetHost, true,
+                        "目标站 /cdn-cgi/trace 请求超时。"
+                    )
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    catalogCloudflareTraceProbeState(
+                        "probe_failed", targetHost, true, catalogFailureMessage(error)
+                    )
+                }.put("durationMs", ((System.nanoTime() - startedNanos) / 1_000_000).coerceAtLeast(0))
+            }.put("completedAtEpochMs", System.currentTimeMillis())
+
+            check(CatalogDiagnosticStore.attachCloudflareTraceProbe(runId, siteId, result)) {
+                "诊断记录已过期，请重新搜索后再测。"
+            }
+            result
+        }
+
+    @SuppressLint("WrongConstant")
+    private suspend fun fetchCloudflareTrace(
+        targetHost: String,
+        targetUrl: String,
+        executor: GeckoWebExecutor
+    ): JSONObject = withTimeout(TRACE_PROBE_TIMEOUT_MS) {
+        val request = WebRequest.Builder(targetUrl)
+            .header("Accept", "text/plain")
+            .cacheMode(WebRequest.CACHE_MODE_NO_STORE)
+            .build()
+        val geckoRequest = withContext(Dispatchers.Main.immediate) {
+            executor.fetch(
+                request,
+                GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS or
+                    GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS
+            )
+        }
+        val response = geckoRequest.awaitResponse()
+        val contentType = response.headers.entries
+            .firstOrNull { it.key.equals("content-type", ignoreCase = true) }
+            ?.value
+        val serverHeader = response.headers.entries
+            .firstOrNull { it.key.equals("server", ignoreCase = true) }
+            ?.value
+        val cfRayHeaderPresent = response.headers.entries.any {
+            it.key.equals("cf-ray", ignoreCase = true) && it.value.isNotBlank()
+        }
+        if (response.statusCode in REDIRECT_CODES || response.redirected) {
+            response.body?.close()
+            return@withTimeout catalogCloudflareTraceProbeResponse(
+                targetHost = targetHost,
+                statusCode = response.statusCode,
+                redirected = true,
+                secure = response.isSecure,
+                serverHeader = serverHeader,
+                cfRayHeaderPresent = cfRayHeaderPresent,
+                contentType = contentType,
+                body = ""
+            )
+        }
+        response.setReadTimeoutMillis(TRACE_READ_TIMEOUT_MS)
+        val body = try {
+            response.body?.use { it.readBoundedText(MAX_TRACE_BODY_BYTES) }.orEmpty()
+        } catch (_: BodyTooLargeException) {
+            return@withTimeout catalogCloudflareTraceProbeState(
+                "probe_failed", targetHost, true, "trace 响应超过 16 KiB 安全读取上限。"
+            ).put("httpStatus", response.statusCode)
+        }
+        catalogCloudflareTraceProbeResponse(
+            targetHost = targetHost,
+            statusCode = response.statusCode,
+            redirected = response.redirected,
+            secure = response.isSecure,
+            serverHeader = serverHeader,
+            cfRayHeaderPresent = cfRayHeaderPresent,
+            contentType = contentType,
+            body = body
+        )
+    }
+
     suspend fun search(rawQuery: String, context: Context, runtime: GeckoRuntime): JSONObject {
         val executor = GeckoWebExecutor(runtime)
         val renderedPageFetcher = GeckoRenderedPageFetcher(context.applicationContext, runtime)
@@ -284,7 +391,7 @@ object UnifiedCatalogSearch {
                 }
             }
             val diagnosticReport = JSONObject()
-                .put("schemaVersion", 2)
+                .put("schemaVersion", 3)
                 .put("runId", runId)
                 .put("startedAtEpochMs", startedAt)
                 .put("startedAtUtc", Instant.ofEpochMilli(startedAt).toString())
@@ -835,6 +942,9 @@ object UnifiedCatalogSearch {
     private const val MAX_ITEMS = 30
     private const val REQUEST_TIMEOUT_MS = 14_000L
     private const val READ_TIMEOUT_MS = 12_000L
+    private const val TRACE_PROBE_TIMEOUT_MS = 8_000L
+    private const val TRACE_READ_TIMEOUT_MS = 5_000L
+    private const val MAX_TRACE_BODY_BYTES = 16 * 1024L
     private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
     private val CHALLENGE = Regex("just a moment|checking your browser|verify (?:that )?you are human|access denied|已被封鎖|驗證您是人類|確認您是真人", RegexOption.IGNORE_CASE)
     private val LOGIN = Regex("sign in to continue|login to continue|請先登入|请先登录|需要登入", RegexOption.IGNORE_CASE)

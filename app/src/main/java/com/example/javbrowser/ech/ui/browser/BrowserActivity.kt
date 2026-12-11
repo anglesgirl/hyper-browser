@@ -856,6 +856,28 @@ private fun BrowserScreen(
                 }
                 return result
             }
+            "catalog.diagnostics.traceProbe" -> {
+                val runId = payload.optString("runId").trim()
+                val siteId = payload.optString("siteId").trim()
+                if (runId.isBlank() || siteId.isBlank()) {
+                    return bridgeError("缺少本次搜索诊断记录或站点标识，请重新搜索后再测。")
+                }
+                val result = GeckoResult<Any>()
+                scope.launch {
+                    val response = runCatching {
+                        okData(UnifiedCatalogSearch.probeCloudflareTrace(
+                            runId,
+                            siteId,
+                            context.applicationContext,
+                            GeckoRuntimeProvider.get(context)
+                        ))
+                    }.getOrElse { throwable ->
+                        JSONObject().put("ok", false).put("error", throwable.message ?: "Cloudflare trace 测试失败。")
+                    }
+                    completeBridgeResult(result, response)
+                }
+                return result
+            }
             "catalog.rankings" -> {
                 val result = GeckoResult<Any>()
                 scope.launch {

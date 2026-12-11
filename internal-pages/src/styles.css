@@ -106,6 +106,10 @@ details[open] > summary .result-chevron { transform: rotate(90deg); }
 .site-result-body, .ranking-source-body { padding: 0 11px 11px; }
 .result-diagnostic { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; color: #aaa1b1; font-size: 10px; line-height: 1.4; }
 .result-diagnostic a, .source-link { flex: 0 0 auto; color: #c5a3e4; font-size: 10px; text-decoration: none; }
+.trace-probe { display: grid; gap: 5px; margin-top: 7px; }
+.trace-probe > button { justify-self: start; min-height: 28px; padding: 0; font-size: 10px; }
+.trace-probe-result { display: grid; gap: 4px; padding: 8px; border: 1px solid #44394e; border-radius: 9px; background: #1c1821; color: #b9acbf; font-size: 9px; line-height: 1.4; overflow-wrap: anywhere; }
+.trace-probe-result strong { color: #dfc3f4; font-size: 10px; }
 .search-item-list, .ranking-item-list { display: grid; gap: 6px; margin-top: 8px; }
 .search-item, .ranking-item { display: flex; min-width: 0; align-items: center; gap: 9px; padding: 7px; border: 1px solid #302b36; border-radius: 11px; background: #151319; text-decoration: none; }
 .search-item img { flex: 0 0 auto; width: 53px; height: 67px; border-radius: 7px; background: #29242f; object-fit: cover; }

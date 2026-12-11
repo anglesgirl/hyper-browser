@@ -20,6 +20,7 @@ const internalPageMessageTypes = new Set([
   "catalog.sites",
   "catalog.search",
   "catalog.diagnostics.export",
+  "catalog.diagnostics.traceProbe",
   "catalog.rankings",
   "catcatch.state",
   "launcher.layout.save",

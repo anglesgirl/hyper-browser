@@ -42,6 +42,13 @@ type CatalogSearchResponse = {
   timedOutSites?: number;
   results: CatalogSiteResult[];
 };
+type CatalogTraceProbeResult = {
+  status: "reported" | "not_supported" | "probe_failed";
+  targetHost: string;
+  requestSent?: boolean;
+  reason: string;
+  traceFields?: { sni: string; http: string; tls: string; colo: string; kex: string } | null;
+};
 type SalesRankingItem = {
   rank: number | null;
   title: string;
@@ -179,6 +186,7 @@ type HyperBridgeMessageType =
   | "catalog.sites"
   | "catalog.search"
   | "catalog.diagnostics.export"
+  | "catalog.diagnostics.traceProbe"
   | "catalog.rankings"
   | "catcatch.state"
   | "launcher.layout.save"
@@ -266,6 +274,7 @@ type HyperBrowserApi = {
   requestCatalogSites(): Promise<CatalogSite[]>;
   searchCatalog(query: string): Promise<CatalogSearchResponse>;
   exportCatalogDiagnostics(runId: string): Promise<BackupActionResult & { canceled?: boolean }>;
+  probeCatalogCloudflareTrace(runId: string, siteId: string): Promise<CatalogTraceProbeResult>;
   requestSalesRankings(forceRefresh?: boolean): Promise<SalesRankingResponse>;
   requestHomeData(): Promise<HistoryItem[]>;
   requestAppsData(): Promise<WebAppItem[]>;
@@ -389,6 +398,9 @@ window.hyperBrowser = {
   exportCatalogDiagnostics(runId) {
     return send("catalog.diagnostics.export", { runId })
       .then((response) => response.data as BackupActionResult & { canceled?: boolean });
+  },
+  probeCatalogCloudflareTrace(runId, siteId) {
+    return requestObject<CatalogTraceProbeResult>("catalog.diagnostics.traceProbe", { runId, siteId });
   },
   requestSalesRankings(forceRefresh = false) {
     return requestObject<SalesRankingResponse>("catalog.rankings", { forceRefresh: forceRefresh ? "true" : "false" });
