@@ -231,20 +231,28 @@ object HyperBridge {
                 } else {
                     controller.setAllowedInPrivateBrowsing(installed, true)
                         .accept({ privateEnabled ->
-                            Handler(Looper.getMainLooper()).post {
-                                privateEnabled.setMessageDelegate(catalogMessageDelegate, CATALOG_NATIVE_APP)
-                                val (callbacks, catalogSessions) = synchronized(this) {
-                                    catalogExtension = privateEnabled
-                                    installingCatalog = false
-                                    val readyCallbacks = pendingCatalogReady.toList().also { pendingCatalogReady.clear() }
-                                    readyCallbacks to catalogBridgeSessions.toList()
+                            if (privateEnabled == null) {
+                                failCatalogInstall(IllegalStateException("Catalog private-browsing update returned null."))
+                            } else {
+                                Handler(Looper.getMainLooper()).post {
+                                    privateEnabled.setMessageDelegate(catalogMessageDelegate, CATALOG_NATIVE_APP)
+                                    val (callbacks, catalogSessions) = synchronized(this) {
+                                        catalogExtension = privateEnabled
+                                        installingCatalog = false
+                                        val readyCallbacks = pendingCatalogReady.toList().also { pendingCatalogReady.clear() }
+                                        readyCallbacks to catalogBridgeSessions.toList()
+                                    }
+                                    catalogSessions.forEach { attachCatalogSessionDelegate(it, privateEnabled) }
+                                    callbacks.forEach { it.onReady(privateEnabled) }
                                 }
-                                catalogSessions.forEach { attachCatalogSessionDelegate(it, privateEnabled) }
-                                callbacks.forEach { it.onReady(privateEnabled) }
                             }
-                        }, { throwable -> failCatalogInstall(throwable) })
+                        }, { throwable ->
+                            failCatalogInstall(throwable ?: IllegalStateException("Catalog private-browsing update failed."))
+                        })
                 }
-            }, { throwable -> failCatalogInstall(throwable) })
+            }, { throwable ->
+                failCatalogInstall(throwable ?: IllegalStateException("Catalog extension install failed."))
+            })
     }
 
     private fun failCatalogInstall(error: Throwable) {
