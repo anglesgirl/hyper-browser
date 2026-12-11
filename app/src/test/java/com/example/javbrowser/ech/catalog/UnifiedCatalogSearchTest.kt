@@ -21,6 +21,18 @@ class UnifiedCatalogSearchTest {
     }
 
     @Test
+    fun rouSearchUsesTheCurrentSiteHostAndKeepsAliasesOutsideItsAllowlist() {
+        val video = UnifiedCatalogSearch.sites.first { it.id == "rou_video" }
+        val series = UnifiedCatalogSearch.sites.first { it.id == "rou_series" }
+
+        assertEquals("rou.video", video.host)
+        assertEquals("https://rou.video/search?q=jk", video.searchUrl("jk"))
+        assertEquals("https://rou.video/search?q=jk&tab=series", series.searchUrl("jk"))
+        assertTrue(video.allows("https://rou.video/search?q=jk"))
+        assertFalse(video.allows("https://rouvb2.xyz/search?q=jk"))
+    }
+
+    @Test
     fun searchDelegatesEverySiteThroughTheInjectedFetcher() = runBlocking {
         val fetchedSites = Collections.synchronizedSet(mutableSetOf<String>())
         val response = UnifiedCatalogSearch.search(
@@ -111,22 +123,16 @@ class UnifiedCatalogSearchTest {
     }
 
     @Test
-    fun geckoConnectionResetIsNotReportedAsAParserFailureOrNoResults() = runBlocking {
+    fun geckoConnectionResetRemainsAVisibleNetworkFailureWithoutRenderedFallback() = runBlocking {
         val reset = WebRequestError(
             WebRequestError.ERROR_NET_RESET,
             WebRequestError.ERROR_CATEGORY_NETWORK
         )
-        var rendered = 0
         val response = UnifiedCatalogSearch.search(
             "FC2 PPV 12345",
-            CatalogPageFetcher { _, _ -> throw reset },
-            CatalogPageFetcher { _, url ->
-                rendered += 1
-                CatalogFetchOutcome.Page(null, url, "<html></html>")
-            }
+            CatalogPageFetcher { _, _ -> throw reset }
         )
 
-        assertEquals(0, rendered)
         val statuses = response.getJSONArray("results")
         for (index in 0 until statuses.length()) {
             val result = statuses.getJSONObject(index)
@@ -135,6 +141,43 @@ class UnifiedCatalogSearchTest {
             assertTrue(result.getString("message").contains("0x93"))
             assertTrue(result.getString("message").contains("0x3/network"))
         }
+    }
+
+    @Test
+    fun geckoNetworkResetUsesRenderedFallbackForThatSite() = runBlocking {
+        val reset = WebRequestError(
+            WebRequestError.ERROR_NET_RESET,
+            WebRequestError.ERROR_CATEGORY_NETWORK
+        )
+        var rendered = 0
+        val response = UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { site, url ->
+                if (site.id == "rou_video") throw reset
+                CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+            },
+            CatalogPageFetcher { site, url ->
+                if (site.id == "rou_video") {
+                    rendered += 1
+                    CatalogFetchOutcome.Page(
+                        null,
+                        url,
+                        "<main><a class='group' href='/v/jk-example'><span class='title'>JK result</span></a></main>"
+                    )
+                } else {
+                    CatalogFetchOutcome.Rejected("unexpected rendered fallback")
+                }
+            }
+        )
+
+        val results = response.getJSONArray("results")
+        val rouVideoResult = (0 until results.length())
+            .map { results.getJSONObject(it) }
+            .first { it.getString("id") == "rou_video" }
+        assertEquals(1, rendered)
+        assertEquals("results", rouVideoResult.getString("status"))
+        assertTrue(rouVideoResult.getString("message").contains("静态搜索请求失败"))
+        assertEquals(1, rouVideoResult.getJSONArray("items").length())
     }
 
     @Test

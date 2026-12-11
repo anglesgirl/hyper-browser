@@ -112,9 +112,9 @@ object UnifiedCatalogSearch {
             ".post a.img[href], .post h3 a[href]", ".post", Regex("/(?:zh/|en/|ja/)?[0-9]+\\.html", RegexOption.IGNORE_CASE)),
         CatalogSearchSite("javrate", "JavRate", "www.javrate.com", { "https://www.javrate.com/search/a%E7%89%87/${path(it.lowercase(Locale.ROOT))}/?tab=movie" },
             ".mgn-item a.movie-card-link[href]", ".mgn-item", Regex("/movie/detail/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\\.html", RegexOption.IGNORE_CASE)),
-        CatalogSearchSite("rou_video", "ROU · 影片", "rouvb1.xyz", { "https://rouvb1.xyz/search?q=${query(it)}" },
+        CatalogSearchSite("rou_video", "ROU · 影片", "rou.video", { "https://rou.video/search?q=${query(it)}" },
             "main a.group[href^=/v/]", "a.group", Regex("/v/[A-Za-z0-9_-]+/?")),
-        CatalogSearchSite("rou_series", "ROU · 影集", "rouvb1.xyz", { "https://rouvb1.xyz/search?q=${query(it)}&tab=series" },
+        CatalogSearchSite("rou_series", "ROU · 影集", "rou.video", { "https://rou.video/search?q=${query(it)}&tab=series" },
             "main a.group[href^=/s/]", "a.group", Regex("/s/[A-Za-z0-9_-]+/?"))
     )
 
@@ -167,20 +167,26 @@ object UnifiedCatalogSearch {
         fun result(status: String, message: String, items: List<CatalogSearchItem> = emptyList()) =
             CatalogSiteSearchResult(site.id, site.name, url, status, message, items)
         if (!site.allows(url)) return result("failed", "搜尋網址不在本站允許網域內")
+        var staticNetworkFailure: String? = null
         val fetched = try {
             pageFetcher.fetch(site, url)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            return result("failed", catalogFailureMessage(error))
+            if (isGeckoNetworkFailure(error)) {
+                staticNetworkFailure = catalogFailureMessage(error)
+                null
+            } else {
+                return result("failed", catalogFailureMessage(error))
+            }
         }
         when (fetched) {
+            null,
+            is CatalogFetchOutcome.Page -> Unit
             is CatalogFetchOutcome.Rejected -> return result("failed", fetched.message)
             is CatalogFetchOutcome.Skipped -> return result("unknown", fetched.message)
             is CatalogFetchOutcome.Redirect -> return result("failed", "原站重定向未能安全完成")
-            is CatalogFetchOutcome.Page -> Unit
         }
-        val page = fetched as CatalogFetchOutcome.Page
 
         fun parsePage(page: CatalogFetchOutcome.Page, phase: String): CatalogSiteSearchResult {
             if (!site.allows(page.url)) return result("failed", "${phase}页面最终地址不属于本站允许域名")
@@ -214,41 +220,53 @@ object UnifiedCatalogSearch {
             }
         }
 
-        val staticResult = parsePage(page, "静态")
-        if (staticResult.status != "unknown" || renderedPageFetcher == null) return staticResult
+        val staticResult = (fetched as? CatalogFetchOutcome.Page)?.let { parsePage(it, "静态") }
+        if ((staticResult != null && staticResult.status != "unknown") || renderedPageFetcher == null) {
+            return staticResult ?: result("failed", staticNetworkFailure ?: "静态搜索请求失败")
+        }
+        val fallbackReason = staticNetworkFailure?.let { "静态搜索请求失败（$it）" }
+            ?: "静态页面未识别结果卡片"
 
         val rendered = try {
             renderedPageFetcher.fetch(site, url)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            return result("failed", "静态页面未识别结果卡片；Gecko 动态渲染失败：${catalogFailureMessage(error)}")
+            return result("failed", "$fallbackReason；Gecko 动态渲染失败：${catalogFailureMessage(error)}")
         }
         return when (rendered) {
             is CatalogFetchOutcome.Rejected -> result(
                 "failed",
-                "静态页面未识别结果卡片；Gecko 动态渲染失败：${rendered.message}"
+                "$fallbackReason；Gecko 动态渲染失败：${rendered.message}"
             )
             is CatalogFetchOutcome.Skipped -> result(
                 "unknown",
-                "静态页面未识别结果卡片；${rendered.message}，因此尚不能判断无结果"
+                "$fallbackReason；${rendered.message}，因此尚不能判断无结果"
             )
             is CatalogFetchOutcome.Redirect -> result(
                 "failed",
-                "静态页面未识别结果卡片；Gecko 动态渲染返回了未完成的重定向"
+                "$fallbackReason；Gecko 动态渲染返回了未完成的重定向"
             )
             is CatalogFetchOutcome.Page -> {
                 val renderedResult = parsePage(rendered, "动态渲染")
                 when (renderedResult.status) {
                     "unknown" -> result(
                         "unknown",
-                        "静态与动态渲染页面均未识别到结果卡片；页面结构可能已变化，不能据此判定无结果"
+                        if (staticNetworkFailure != null) {
+                            "$fallbackReason；动态渲染页面未识别到结果卡片，不能据此判定无结果"
+                        } else {
+                            "静态与动态渲染页面均未识别到结果卡片；页面结构可能已变化，不能据此判定无结果"
+                        }
                     )
                     "failed" -> result(
                         "failed",
-                        "静态页面未识别结果卡片；Gecko 动态渲染后仍无法读取：${renderedResult.message}"
+                        "$fallbackReason；Gecko 动态渲染后仍无法读取：${renderedResult.message}"
                     )
-                    else -> renderedResult
+                    else -> if (staticNetworkFailure != null) {
+                        renderedResult.copy(message = "$fallbackReason；${renderedResult.message}")
+                    } else {
+                        renderedResult
+                    }
                 }
             }
         }
@@ -406,6 +424,19 @@ object UnifiedCatalogSearch {
 }
 
 private class BodyTooLargeException : IOException()
+
+private fun isGeckoNetworkFailure(error: Throwable): Boolean {
+    var cause = error
+    while (true) {
+        if (cause is WebRequestError && cause.category == WebRequestError.ERROR_CATEGORY_NETWORK) {
+            return true
+        }
+        val next = cause.cause ?: break
+        if (next === cause) break
+        cause = next
+    }
+    return false
+}
 
 private suspend fun GeckoResult<WebResponse>.awaitResponse(): WebResponse =
     suspendCancellableCoroutine { continuation ->
