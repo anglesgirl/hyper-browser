@@ -46,6 +46,22 @@ android {
         compose = true
     }
 
+    androidResources {
+        ignoreAssetsPatterns.addAll(
+            listOf(
+                "!.svn",
+                "!.git",
+                "!.ds_store",
+                "!*.scc",
+                ".*",
+                "!CVS",
+                "!thumbs.db",
+                "!picasa.ini",
+                "!*~",
+            )
+        )
+    }
+
 }
 
 val internalPagesDir = rootProject.layout.projectDirectory.dir("internal-pages")
