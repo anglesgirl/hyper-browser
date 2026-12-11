@@ -1214,9 +1214,7 @@ chrome.runtime.onInstalled.addListener(function (details) {
         });
         chrome.alarms.create("nowClear", { when: Date.now() + 3000 });
     }
-    if (details.reason == "install") {
-        chrome.tabs.create({ url: "install.html" });
-    }
+    // JavBrowser bundled builds skip Cat Catch's mandatory post-install agreement page.
 });
 
 // 测试

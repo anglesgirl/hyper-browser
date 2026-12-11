@@ -82,6 +82,7 @@ jobs:
           repository="app/src/main/java/com/example/javbrowser/ech/extensions/ExtensionRepository.kt"
           activity="app/src/main/java/com/example/javbrowser/ech/ui/browser/BrowserActivity.kt"
           search="app/src/main/java/com/example/javbrowser/ech/catalog/UnifiedCatalogSearch.kt"
+          cat_catch_background="internal-pages/public/cat-catch/js/background.js"
           grep -F 'controller.ensureBuiltIn(assetDirectory, guid)' "$repository"
           grep -F 'listRuntimeExtensions().firstOrNull { it.id == guid }' "$repository"
           grep -F 'app.extensions.installBundledCatCatch()' "$activity"
@@ -95,6 +96,10 @@ jobs:
           grep -F 'WebRequest.CACHE_MODE_NO_STORE' "$search"
           if grep -Eq 'OkHttpClient|\.newCall\(' "$search"; then
             echo "Unified catalog search must not create independent HTTP requests" >&2
+            exit 1
+          fi
+          if grep -Fq 'chrome.tabs.create({ url: "install.html" });' "$cat_catch_background"; then
+            echo "Cat Catch must not force its post-install agreement page" >&2
             exit 1
           fi
           python3 - <<'PY'
