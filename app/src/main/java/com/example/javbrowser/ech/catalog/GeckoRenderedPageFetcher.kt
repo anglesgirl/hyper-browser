@@ -23,7 +23,6 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.WebRequestError
 import com.example.javbrowser.ech.gecko.HyperBridge
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
 /**
@@ -38,17 +37,12 @@ internal class GeckoRenderedPageFetcher(
     private val context: Context,
     private val runtime: GeckoRuntime
 ) : CatalogPageFetcher {
-    private val renderedAttempts = AtomicInteger()
-
     override suspend fun fetch(
         site: CatalogSearchSite,
         initialUrl: String
     ): CatalogFetchOutcome = renderSlots.withPermit {
         if (!site.allows(initialUrl)) {
             return@withPermit CatalogFetchOutcome.Rejected("动态渲染网址不在本站允许域名内")
-        }
-        if (renderedAttempts.incrementAndGet() > MAX_RENDERED_FALLBACKS) {
-            return@withPermit CatalogFetchOutcome.Skipped("已达到动态渲染回退次数上限")
         }
         try {
             withTimeout(RENDER_TIMEOUT_MS) {
@@ -105,7 +99,7 @@ internal class GeckoRenderedPageFetcher(
 
         fun requestSnapshotWhenPortReady(deadline: Long) {
             if (finished.get()) return
-            if (!HyperBridge.isSessionPortReady(session)) {
+            if (!HyperBridge.isCatalogSessionPortReady(session)) {
                 if (SystemClock.uptimeMillis() >= deadline) {
                     finish(CatalogFetchOutcome.Rejected("Gecko 渲染内容脚本未能建立原生消息通道"))
                 } else {
@@ -117,7 +111,7 @@ internal class GeckoRenderedPageFetcher(
                 return
             }
 
-            HyperBridge.sendSessionCommand(session, "catalog.rendered.read")
+            HyperBridge.sendCatalogSessionCommand(session, "catalog.rendered.read")
                 .accept(
                     { response ->
                         val payload = response?.optJSONObject("data")
@@ -200,18 +194,30 @@ internal class GeckoRenderedPageFetcher(
             HyperBridge.register(
                 session,
                 { _ -> GeckoResult.fromValue(JSONObject().put("ok", true).toString()) },
-                useAsFallback = false
+                useAsFallback = false,
+                useCatalogBridge = true
             )
-            HyperBridge.ensureInstalled(context) {
-                if (!finished.get()) {
-                    try {
-                        session.open(runtime)
-                        session.loadUri(initialUrl)
-                    } catch (error: Exception) {
-                        finish(CatalogFetchOutcome.Rejected(catalogFailureMessage(error), error))
+            HyperBridge.ensureCatalogInstalled(
+                context,
+                onReady = {
+                    if (!finished.get()) {
+                        try {
+                            session.open(runtime)
+                            session.loadUri(initialUrl)
+                        } catch (error: Exception) {
+                            finish(CatalogFetchOutcome.Rejected(catalogFailureMessage(error), error))
+                        }
                     }
+                },
+                onFailure = { error ->
+                    finish(
+                        CatalogFetchOutcome.Rejected(
+                            "Catalog renderer extension initialization failed: ${catalogFailureMessage(error)}",
+                            error
+                        )
+                    )
                 }
-            }
+            )
         } catch (error: Exception) {
             finish(CatalogFetchOutcome.Rejected(catalogFailureMessage(error), error))
         }
@@ -219,7 +225,6 @@ internal class GeckoRenderedPageFetcher(
 
     private companion object {
         const val MAX_CONCURRENT_RENDERERS = 2
-        const val MAX_RENDERED_FALLBACKS = 3
         const val MAX_RENDERED_HTML_CHARS = 2_000_000
         const val MAX_RENDERED_BODY_BYTES = 2 * 1024 * 1024
         const val RENDER_TIMEOUT_MS = 15_000L

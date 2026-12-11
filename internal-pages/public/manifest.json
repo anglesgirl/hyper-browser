@@ -31,26 +31,6 @@
       "js": ["media-sniffer.js"],
       "run_at": "document_idle",
       "all_frames": true
-    },
-    {
-      "matches": [
-        "https://missav.ws/*", "https://*.missav.ws/*",
-        "https://jable.tv/*", "https://*.jable.tv/*",
-        "https://avjoy.me/*", "https://*.avjoy.me/*",
-        "https://pigav.com/*", "https://*.pigav.com/*",
-        "https://avtoday.io/*", "https://*.avtoday.io/*",
-        "https://javhdporn.net/*", "https://*.javhdporn.net/*",
-        "https://7mmtv.sx/*", "https://*.7mmtv.sx/*",
-        "https://avple.tv/*", "https://*.avple.tv/*",
-        "https://whos.tv/*", "https://*.whos.tv/*",
-        "https://javday.app/*", "https://*.javday.app/*",
-        "https://supjav.com/*", "https://*.supjav.com/*",
-        "https://javrate.com/*", "https://*.javrate.com/*",
-        "https://rou.video/*", "https://*.rou.video/*"
-      ],
-      "js": ["catalog-rendered-content.js"],
-      "run_at": "document_idle",
-      "all_frames": false
     }
   ]
 }

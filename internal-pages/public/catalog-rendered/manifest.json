@@ -1,0 +1,50 @@
+{
+  "manifest_version": 2,
+  "name": "JavBrowser Catalog Renderer",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "javbrowser-catalog-rendered@anglesgirl.com"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "geckoViewAddons",
+    "https://missav.ws/*", "https://www.missav.ws/*",
+    "https://jable.tv/*", "https://www.jable.tv/*",
+    "https://avjoy.me/*", "https://www.avjoy.me/*",
+    "https://pigav.com/*", "https://www.pigav.com/*",
+    "https://avtoday.io/*", "https://www.avtoday.io/*",
+    "https://javhdporn.net/*", "https://www.javhdporn.net/*",
+    "https://7mmtv.sx/*", "https://www.7mmtv.sx/*",
+    "https://avple.tv/*", "https://www.avple.tv/*",
+    "https://whos.tv/*", "https://www.whos.tv/*",
+    "https://javday.app/*", "https://www.javday.app/*",
+    "https://supjav.com/*", "https://www.supjav.com/*",
+    "https://javrate.com/*", "https://www.javrate.com/*",
+    "https://rou.video/*", "https://www.rou.video/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://missav.ws/*", "https://www.missav.ws/*",
+        "https://jable.tv/*", "https://www.jable.tv/*",
+        "https://avjoy.me/*", "https://www.avjoy.me/*",
+        "https://pigav.com/*", "https://www.pigav.com/*",
+        "https://avtoday.io/*", "https://www.avtoday.io/*",
+        "https://javhdporn.net/*", "https://www.javhdporn.net/*",
+        "https://7mmtv.sx/*", "https://www.7mmtv.sx/*",
+        "https://avple.tv/*", "https://www.avple.tv/*",
+        "https://whos.tv/*", "https://www.whos.tv/*",
+        "https://javday.app/*", "https://www.javday.app/*",
+        "https://supjav.com/*", "https://www.supjav.com/*",
+        "https://javrate.com/*", "https://www.javrate.com/*",
+        "https://rou.video/*", "https://www.rou.video/*"
+      ],
+      "js": ["catalog-rendered-content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

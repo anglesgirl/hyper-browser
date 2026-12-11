@@ -83,10 +83,12 @@ jobs:
           activity="app/src/main/java/com/example/javbrowser/ech/ui/browser/BrowserActivity.kt"
           search="app/src/main/java/com/example/javbrowser/ech/catalog/UnifiedCatalogSearch.kt"
           renderer="app/src/main/java/com/example/javbrowser/ech/catalog/GeckoRenderedPageFetcher.kt"
+          bridge="app/src/main/java/com/example/javbrowser/ech/gecko/HyperBridge.kt"
           runtime="app/src/main/java/com/example/javbrowser/ech/gecko/GeckoRuntimeProvider.kt"
           ech_policy="app/src/main/java/com/example/javbrowser/ech/gecko/GeckoEchPolicy.kt"
           extension_manifest="internal-pages/public/manifest.json"
-          catalog_script="internal-pages/public/catalog-rendered-content.js"
+          catalog_manifest="internal-pages/public/catalog-rendered/manifest.json"
+          catalog_script="internal-pages/public/catalog-rendered/catalog-rendered-content.js"
           cat_catch_background="internal-pages/public/cat-catch/js/background.js"
           grep -F 'controller.ensureBuiltIn(assetDirectory, guid)' "$repository"
           grep -F 'listRuntimeExtensions().firstOrNull { it.id == guid }' "$repository"
@@ -104,10 +106,54 @@ jobs:
           grep -F 'withContext(Dispatchers.Main.immediate)' "$renderer"
           grep -F '.usePrivateMode(true)' "$renderer"
           grep -F 'site.allows(request.uri)' "$renderer"
-          grep -F 'HyperBridge.ensureInstalled(context)' "$renderer"
-          grep -F 'HyperBridge.sendSessionCommand(session, "catalog.rendered.read")' "$renderer"
-          grep -F 'catalog-rendered-content.js' "$extension_manifest"
+          grep -F 'HyperBridge.ensureCatalogInstalled(' "$renderer"
+          grep -F 'HyperBridge.isCatalogSessionPortReady(session)' "$renderer"
+          grep -F 'HyperBridge.sendCatalogSessionCommand(session, "catalog.rendered.read")' "$renderer"
+          grep -F 'useCatalogBridge = true' "$renderer"
+          grep -F 'onFailure = { error ->' "$renderer"
+          grep -F 'setAllowedInPrivateBrowsing(installed, true)' "$bridge"
+          grep -F 'CATALOG_ALLOWED_HOSTS' "$bridge"
+          grep -F 'session in catalogBridgeSessions' "$bridge"
+          grep -F 'isTrustedCatalogContentScriptPort(port)' "$bridge"
+          grep -F 'CATALOG_EXTENSION_LOCATION = "resource://android/assets/catalog-rendered/"' "$bridge"
           grep -F 'message.type !== "catalog.rendered.read"' "$catalog_script"
+          grep -F 'hyperBrowserCatalog' "$catalog_script"
+          if grep -Fq 'catalog-rendered-content.js' "$extension_manifest"; then
+            echo "Catalog renderer must not enable the all-sites browser extension in private sessions" >&2
+            exit 1
+          fi
+          python3 - "$catalog_manifest" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          from urllib.parse import urlsplit
+
+          manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          assert manifest["browser_specific_settings"]["gecko"]["id"] == "javbrowser-catalog-rendered@anglesgirl.com"
+          assert "nativeMessagingFromContent" in manifest["permissions"]
+          assert "<all_urls>" not in manifest["permissions"]
+          origins = [item for item in manifest["permissions"] if item.startswith("https://")]
+          matches = manifest["content_scripts"][0]["matches"]
+          roots = {
+              "missav.ws", "jable.tv", "avjoy.me", "pigav.com", "avtoday.io",
+              "javhdporn.net", "7mmtv.sx", "avple.tv", "whos.tv", "javday.app",
+              "supjav.com", "javrate.com", "rou.video",
+          }
+          expected_hosts = {host for root in roots for host in (root, f"www.{root}")}
+          def normalized_hosts(patterns):
+              assert len(patterns) == 26
+              hosts = set()
+              for pattern in patterns:
+                  parsed = urlsplit(pattern)
+                  assert parsed.scheme == "https" and parsed.path == "/*"
+                  assert parsed.hostname and "*" not in parsed.netloc
+                  assert not parsed.query and not parsed.fragment
+                  hosts.add(parsed.hostname.lower())
+              assert hosts == expected_hosts
+              return hosts
+          assert normalized_hosts(origins) == normalized_hosts(matches)
+          assert manifest["content_scripts"][0]["js"] == ["catalog-rendered-content.js"]
+          PY
           grep -F 'GeckoEchPolicy.preferences(settings.echEnabled)' "$runtime"
           grep -F 'network.dns.echconfig.fallback_to_origin_when_all_failed: ${!enabled}' "$ech_policy"
           if grep -Eq 'OkHttpClient|\.newCall\(' "$search"; then
@@ -163,8 +209,36 @@ jobs:
           import sys
           import zipfile
           from pathlib import Path
+          from urllib.parse import urlsplit
 
           with zipfile.ZipFile(sys.argv[1]) as archive:
+              catalog_manifest_path = "assets/catalog-rendered/manifest.json"
+              catalog_script_path = "assets/catalog-rendered/catalog-rendered-content.js"
+              assert catalog_manifest_path in archive.namelist(), "APK is missing its catalog extension manifest"
+              assert catalog_script_path in archive.namelist(), "APK is missing its catalog content script"
+              catalog_manifest = json.loads(archive.read(catalog_manifest_path))
+              assert catalog_manifest["browser_specific_settings"]["gecko"]["id"] == "javbrowser-catalog-rendered@anglesgirl.com"
+              assert "<all_urls>" not in catalog_manifest["permissions"]
+              catalog_origins = [item for item in catalog_manifest["permissions"] if item.startswith("https://")]
+              catalog_matches = catalog_manifest["content_scripts"][0]["matches"]
+              roots = {
+                  "missav.ws", "jable.tv", "avjoy.me", "pigav.com", "avtoday.io",
+                  "javhdporn.net", "7mmtv.sx", "avple.tv", "whos.tv", "javday.app",
+                  "supjav.com", "javrate.com", "rou.video",
+              }
+              expected_hosts = {host for root in roots for host in (root, f"www.{root}")}
+              def normalized_hosts(patterns):
+                  assert len(patterns) == 26
+                  hosts = set()
+                  for pattern in patterns:
+                      parsed = urlsplit(pattern)
+                      assert parsed.scheme == "https" and parsed.path == "/*"
+                      assert parsed.hostname and "*" not in parsed.netloc
+                      assert not parsed.query and not parsed.fragment
+                      hosts.add(parsed.hostname.lower())
+                  assert hosts == expected_hosts
+                  return hosts
+              assert normalized_hosts(catalog_origins) == normalized_hosts(catalog_matches)
               for asset in (
                   "assets/cat-catch/manifest.json",
                   "assets/cat-catch/manifest.firefox.json",

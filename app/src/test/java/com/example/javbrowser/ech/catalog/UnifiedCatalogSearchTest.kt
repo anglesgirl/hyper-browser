@@ -17,6 +17,7 @@ class UnifiedCatalogSearchTest {
         assertTrue(site.allows("https://www.jable.tv/videos/example"))
         assertFalse(site.allows("http://jable.tv/search/test/"))
         assertFalse(site.allows("https://jable.tv.attacker.example/search/test/"))
+        assertFalse(site.allows("https://cdn.jable.tv/search/test/"))
         assertFalse(site.allows("https://attacker.example/search/test/"))
     }
 
@@ -30,6 +31,16 @@ class UnifiedCatalogSearchTest {
         assertEquals("https://rou.video/search?q=jk&tab=series", series.searchUrl("jk"))
         assertTrue(video.allows("https://rou.video/search?q=jk"))
         assertFalse(video.allows("https://rouvb2.xyz/search?q=jk"))
+    }
+
+    @Test
+    fun pigAvSearchUsesTheSiteSearchParametersWithTheRealQuery() {
+        val pigAv = UnifiedCatalogSearch.sites.first { it.id == "pigav" }
+
+        assertEquals(
+            "https://pigav.com/search?search=%E7%BE%8E%E5%B0%91&searchTarget=local",
+            pigAv.searchUrl("美少")
+        )
     }
 
     @Test
@@ -49,6 +60,23 @@ class UnifiedCatalogSearchTest {
         assertEquals(UnifiedCatalogSearch.sites.size, response.getJSONArray("results").length())
         assertEquals("FC2-PPV-12345", response.getString("normalizedQuery"))
         assertEquals("code", response.getString("mode"))
+    }
+
+    @Test
+    fun everySiteWithAnUnrecognizedStaticPageGetsARenderedFallbackAttempt() = runBlocking {
+        val renderedSites = Collections.synchronizedSet(mutableSetOf<String>())
+        UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { _, url ->
+                CatalogFetchOutcome.Page(200, url, "<html><body><main>shell</main></body></html>")
+            },
+            CatalogPageFetcher { site, _ ->
+                renderedSites += site.id
+                CatalogFetchOutcome.Rejected("rendered test failure")
+            }
+        )
+
+        assertEquals(UnifiedCatalogSearch.sites.map { it.id }.toSet(), renderedSites)
     }
 
     @Test
@@ -178,6 +206,38 @@ class UnifiedCatalogSearchTest {
         assertEquals("results", rouVideoResult.getString("status"))
         assertTrue(rouVideoResult.getString("message").contains("静态搜索请求失败"))
         assertEquals(1, rouVideoResult.getJSONArray("items").length())
+    }
+
+    @Test
+    fun staticRequestTimeoutUsesRenderedFallbackAndRemainsExplicit() = runBlocking {
+        var renderedWhos = 0
+        val response = UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { site, url ->
+                if (site.id == "whos") {
+                    CatalogFetchOutcome.TimedOut("Gecko 搜索请求超时（14 秒）")
+                } else {
+                    CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+                }
+            },
+            CatalogPageFetcher { site, url ->
+                if (site.id == "whos") {
+                    renderedWhos += 1
+                    CatalogFetchOutcome.Page(null, url, "<a href='/videos/jk-result'>Whos result</a>")
+                } else {
+                    CatalogFetchOutcome.Rejected("unexpected rendered fallback")
+                }
+            }
+        )
+
+        val results = response.getJSONArray("results")
+        val whos = (0 until results.length())
+            .map { results.getJSONObject(it) }
+            .first { it.getString("id") == "whos" }
+        assertEquals(1, renderedWhos)
+        assertEquals("results", whos.getString("status"))
+        assertTrue(whos.getString("message").contains("超时"))
+        assertFalse(whos.getString("message").contains("没有搜索结果"))
     }
 
     @Test

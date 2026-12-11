@@ -8,16 +8,25 @@ import org.json.JSONObject
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebExtension
+import java.util.Locale
 import java.util.UUID
 
 object HyperBridge {
     private const val TAG = "HyperBridge"
     private const val EXTENSION_LOCATION = "resource://android/assets/"
     private const val EXTENSION_ID = "javbrowser-ech-media@anglesgirl.com"
+    private const val CATALOG_EXTENSION_LOCATION = "resource://android/assets/catalog-rendered/"
+    private const val CATALOG_EXTENSION_ID = "javbrowser-catalog-rendered@anglesgirl.com"
     private const val NATIVE_APP = "hyperBrowser"
+    private const val CATALOG_NATIVE_APP = "hyperBrowserCatalog"
     private const val NATIVE_COMMAND_PORT_TARGET = "hyper.internal.nativeCommandPort"
     private const val SESSION_COMMAND_PORT_TARGET = "hyper.internal.sessionCommand"
     private const val SESSION_COMMAND_TIMEOUT_MS = 10_000L
+    private val CATALOG_ALLOWED_HOSTS = setOf(
+        "missav.ws", "jable.tv", "avjoy.me", "pigav.com", "avtoday.io",
+        "javhdporn.net", "7mmtv.sx", "avple.tv", "whos.tv", "javday.app",
+        "supjav.com", "javrate.com", "rou.video"
+    ).flatMap { listOf(it, "www.$it") }.toSet()
     private val INTERNAL_PAGE_MESSAGE_TYPES = setOf(
         "data.home",
         "data.bookmarks",
@@ -74,9 +83,18 @@ object HyperBridge {
 
     @Volatile
     private var extension: WebExtension? = null
+    @Volatile
+    private var catalogExtension: WebExtension? = null
     private var installing = false
+    private var installingCatalog = false
+    private data class CatalogInstallCallbacks(
+        val onReady: (WebExtension) -> Unit,
+        val onFailure: (Throwable) -> Unit
+    )
     private val pendingReady = mutableListOf<(WebExtension) -> Unit>()
+    private val pendingCatalogReady = mutableListOf<CatalogInstallCallbacks>()
     private val handlers = mutableMapOf<GeckoSession, (JSONObject) -> GeckoResult<Any>>()
+    private val catalogBridgeSessions = mutableSetOf<GeckoSession>()
     private val fallbackEligibleHandlers = linkedMapOf<GeckoSession, (JSONObject) -> GeckoResult<Any>>()
     private var fallbackHandler: ((JSONObject) -> GeckoResult<Any>)? = null
     private var fallbackSession: GeckoSession? = null
@@ -84,11 +102,13 @@ object HyperBridge {
     private val pendingBackgroundCommands = mutableMapOf<String, GeckoResult<JSONObject>>()
     private val pendingBackgroundPortActions = mutableListOf<() -> Unit>()
     private val sessionPorts = mutableMapOf<GeckoSession, WebExtension.Port>()
+    private val catalogSessionPorts = mutableMapOf<GeckoSession, WebExtension.Port>()
     private data class PendingSessionCommand(
         val session: GeckoSession,
         val result: GeckoResult<JSONObject>
     )
     private val pendingSessionCommands = mutableMapOf<String, PendingSessionCommand>()
+    private val pendingCatalogSessionCommands = mutableMapOf<String, PendingSessionCommand>()
     private val backgroundPortDelegate = object : WebExtension.PortDelegate {
         override fun onPortMessage(message: Any, port: WebExtension.Port) {
             handleBackgroundPortMessage(message)
@@ -118,6 +138,23 @@ object HyperBridge {
                     Log.w(TAG, "Rejected native port name=${port.name} sender=${port.sender.url}")
                     port.disconnect()
                 }
+            }
+        }
+    }
+
+    private val catalogMessageDelegate = object : WebExtension.MessageDelegate {
+        override fun onMessage(
+            nativeApp: String,
+            message: Any,
+            sender: WebExtension.MessageSender
+        ): GeckoResult<Any> = GeckoResult.fromValue(error("Catalog bridge only accepts session ports.").toString())
+
+        override fun onConnect(port: WebExtension.Port) {
+            if (isTrustedCatalogContentScriptPort(port)) {
+                handleCatalogSessionPortConnect(port)
+            } else {
+                Log.w(TAG, "Rejected catalog port name=${port.name} sender=${port.sender.url}")
+                port.disconnect()
             }
         }
     }
@@ -167,9 +204,67 @@ object HyperBridge {
             })
     }
 
+    fun ensureCatalogInstalled(
+        context: Context,
+        onReady: (WebExtension) -> Unit = {},
+        onFailure: (Throwable) -> Unit = {}
+    ) {
+        catalogExtension?.let {
+            onReady(it)
+            return
+        }
+        synchronized(this) {
+            catalogExtension?.let {
+                onReady(it)
+                return
+            }
+            pendingCatalogReady += CatalogInstallCallbacks(onReady, onFailure)
+            if (installingCatalog) return
+            installingCatalog = true
+        }
 
-    fun register(session: GeckoSession, handler: (JSONObject) -> GeckoResult<Any>, useAsFallback: Boolean = true) {
+        val controller = GeckoRuntimeProvider.get(context).webExtensionController
+        controller.ensureBuiltIn(CATALOG_EXTENSION_LOCATION, CATALOG_EXTENSION_ID)
+            .accept({ installed ->
+                if (installed == null) {
+                    failCatalogInstall(IllegalStateException("Catalog extension install returned null."))
+                } else {
+                    controller.setAllowedInPrivateBrowsing(installed, true)
+                        .accept({ privateEnabled ->
+                            Handler(Looper.getMainLooper()).post {
+                                privateEnabled.setMessageDelegate(catalogMessageDelegate, CATALOG_NATIVE_APP)
+                                val (callbacks, catalogSessions) = synchronized(this) {
+                                    catalogExtension = privateEnabled
+                                    installingCatalog = false
+                                    val readyCallbacks = pendingCatalogReady.toList().also { pendingCatalogReady.clear() }
+                                    readyCallbacks to catalogBridgeSessions.toList()
+                                }
+                                catalogSessions.forEach { attachCatalogSessionDelegate(it, privateEnabled) }
+                                callbacks.forEach { it.onReady(privateEnabled) }
+                            }
+                        }, { throwable -> failCatalogInstall(throwable) })
+                }
+            }, { throwable -> failCatalogInstall(throwable) })
+    }
+
+    private fun failCatalogInstall(error: Throwable) {
+        val callbacks = synchronized(this) {
+            installingCatalog = false
+            pendingCatalogReady.toList().also { pendingCatalogReady.clear() }
+        }
+        Log.e(TAG, "Failed to install catalog extension", error)
+        callbacks.forEach { it.onFailure(error) }
+    }
+
+
+    fun register(
+        session: GeckoSession,
+        handler: (JSONObject) -> GeckoResult<Any>,
+        useAsFallback: Boolean = true,
+        useCatalogBridge: Boolean = false
+    ) {
         handlers[session] = handler
+        if (useCatalogBridge) synchronized(this) { catalogBridgeSessions += session }
         if (useAsFallback) {
             fallbackEligibleHandlers.remove(session)
             fallbackEligibleHandlers[session] = handler
@@ -177,10 +272,12 @@ object HyperBridge {
             fallbackHandler = handler
         }
         attachSessionDelegate(session)
+        if (useCatalogBridge) catalogExtension?.let { attachCatalogSessionDelegate(session, it) }
     }
 
     fun unregister(session: GeckoSession) {
         handlers.remove(session)
+        synchronized(this) { catalogBridgeSessions.remove(session) }
         fallbackEligibleHandlers.remove(session)
         val (sessionPort, pendingForSession) = synchronized(this) {
             val port = sessionPorts.remove(session)
@@ -193,6 +290,18 @@ object HyperBridge {
         sessionPort?.disconnect()
         pendingForSession.forEach { (_, pending) ->
             pending.result.completeExceptionally(IllegalStateException("Hyper session closed."))
+        }
+        val (catalogSessionPort, pendingForCatalogSession) = synchronized(this) {
+            val port = catalogSessionPorts.remove(session)
+            val pending = pendingCatalogSessionCommands
+                .filterValues { it.session === session }
+                .toList()
+                .also { entries -> entries.forEach { pendingCatalogSessionCommands.remove(it.first) } }
+            port to pending
+        }
+        catalogSessionPort?.disconnect()
+        pendingForCatalogSession.forEach { (_, pending) ->
+            pending.result.completeExceptionally(IllegalStateException("Catalog session closed."))
         }
         if (fallbackSession == session) {
             val fallback = fallbackEligibleHandlers.entries.lastOrNull()
@@ -278,6 +387,48 @@ object HyperBridge {
     fun isSessionPortReady(session: GeckoSession): Boolean =
         synchronized(this) { sessionPorts.containsKey(session) }
 
+    fun sendCatalogSessionCommand(
+        session: GeckoSession,
+        type: String,
+        payload: JSONObject = JSONObject()
+    ): GeckoResult<JSONObject> {
+        val result = GeckoResult<JSONObject>()
+        val port = synchronized(this) { catalogSessionPorts[session] }
+        if (port == null) {
+            result.completeExceptionally(IllegalStateException("catalog.notReady"))
+            return result
+        }
+        val requestId = UUID.randomUUID().toString()
+        synchronized(this) {
+            pendingCatalogSessionCommands[requestId] = PendingSessionCommand(session, result)
+        }
+        runCatching {
+            port.postMessage(
+                JSONObject()
+                    .put("target", SESSION_COMMAND_PORT_TARGET)
+                    .put("requestId", requestId)
+                    .put("type", type)
+                    .put("payload", payload)
+            )
+        }.onFailure { throwable ->
+            synchronized(this) {
+                pendingCatalogSessionCommands.remove(requestId)
+            }
+            result.completeExceptionally(throwable)
+            return result
+        }
+        Handler(Looper.getMainLooper()).postDelayed({
+            val pending = synchronized(this) {
+                pendingCatalogSessionCommands.remove(requestId)
+            } ?: return@postDelayed
+            pending.result.completeExceptionally(IllegalStateException("catalog.timeout"))
+        }, SESSION_COMMAND_TIMEOUT_MS)
+        return result
+    }
+
+    fun isCatalogSessionPortReady(session: GeckoSession): Boolean =
+        synchronized(this) { catalogSessionPorts.containsKey(session) }
+
     private fun handleNativeMessage(
         nativeApp: String,
         message: Any,
@@ -330,12 +481,26 @@ object HyperBridge {
         actions.forEach { it.invoke() }
     }
 
-    private fun isTrustedContentScriptPort(port: WebExtension.Port): Boolean =
-        port.name == NATIVE_APP &&
+    private fun isTrustedContentScriptPort(
+        port: WebExtension.Port,
+        expectedName: String = NATIVE_APP
+    ): Boolean =
+        port.name == expectedName &&
             port.sender.environmentType == WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT &&
             port.sender.isTopLevel &&
             port.sender.session != null &&
             (port.sender.url.startsWith("https://") || port.sender.url.startsWith("http://"))
+
+    private fun isTrustedCatalogContentScriptPort(port: WebExtension.Port): Boolean {
+        if (!isTrustedContentScriptPort(port, CATALOG_NATIVE_APP)) return false
+        val sender = port.sender
+        val uri = android.net.Uri.parse(sender.url)
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+        val session = sender.session ?: return false
+        return uri.scheme == "https" &&
+            host in CATALOG_ALLOWED_HOSTS &&
+            synchronized(this) { session in catalogBridgeSessions }
+    }
 
     private fun handleSessionPortConnect(port: WebExtension.Port) {
         val session = port.sender.session ?: run {
@@ -372,6 +537,39 @@ object HyperBridge {
         })
     }
 
+    private fun handleCatalogSessionPortConnect(port: WebExtension.Port) {
+        val session = port.sender.session ?: run {
+            port.disconnect()
+            return
+        }
+        val previous = synchronized(this) {
+            catalogSessionPorts.put(session, port)
+        }
+        if (previous !== port) previous?.disconnect()
+        port.setDelegate(object : WebExtension.PortDelegate {
+            override fun onPortMessage(message: Any, messagePort: WebExtension.Port) {
+                handleCatalogSessionPortMessage(session, messagePort, message)
+            }
+
+            override fun onDisconnect(disconnectedPort: WebExtension.Port) {
+                val pendingForSession = synchronized(this@HyperBridge) {
+                    if (catalogSessionPorts[session] !== disconnectedPort) {
+                        emptyList()
+                    } else {
+                        catalogSessionPorts.remove(session)
+                        pendingCatalogSessionCommands
+                            .filterValues { it.session === session }
+                            .toList()
+                            .also { entries -> entries.forEach { pendingCatalogSessionCommands.remove(it.first) } }
+                    }
+                }
+                pendingForSession.forEach { (_, pending) ->
+                    pending.result.completeExceptionally(IllegalStateException("catalog.disconnected"))
+                }
+            }
+        })
+    }
+
     private fun handleSessionPortMessage(
         session: GeckoSession,
         port: WebExtension.Port,
@@ -393,6 +591,31 @@ object HyperBridge {
         } else {
             pending.result.completeExceptionally(
                 IllegalStateException(response.optString("error", "reader.failed"))
+            )
+        }
+    }
+
+    private fun handleCatalogSessionPortMessage(
+        session: GeckoSession,
+        port: WebExtension.Port,
+        message: Any
+    ) {
+        if (synchronized(this) { catalogSessionPorts[session] } !== port) return
+        val response = message as? JSONObject ?: return
+        if (response.optString("target") != SESSION_COMMAND_PORT_TARGET) return
+        val requestId = response.optString("requestId")
+        val pending = synchronized(this) {
+            pendingCatalogSessionCommands.remove(requestId)
+        } ?: return
+        if (pending.session !== session) {
+            pending.result.completeExceptionally(IllegalStateException("catalog.sessionMismatch"))
+            return
+        }
+        if (response.optBoolean("ok", false)) {
+            pending.result.complete(response)
+        } else {
+            pending.result.completeExceptionally(
+                IllegalStateException(response.optString("error", "catalog.failed"))
             )
         }
     }
@@ -446,12 +669,32 @@ object HyperBridge {
         }
     }
 
-    private fun detachSessionDelegate(session: GeckoSession) {
-        val installed = extension ?: return
+    private fun attachCatalogSessionDelegate(
+        session: GeckoSession,
+        installed: WebExtension? = catalogExtension
+    ) {
+        installed ?: return
         runCatching {
-            session.webExtensionController.setMessageDelegate(installed, null, NATIVE_APP)
+            session.webExtensionController.setMessageDelegate(installed, catalogMessageDelegate, CATALOG_NATIVE_APP)
         }.onFailure { throwable ->
-            Log.w(TAG, "Failed to detach session bridge delegate", throwable)
+            Log.w(TAG, "Failed to attach catalog session bridge delegate", throwable)
+        }
+    }
+
+    private fun detachSessionDelegate(session: GeckoSession) {
+        extension?.let { installed ->
+            runCatching {
+                session.webExtensionController.setMessageDelegate(installed, null, NATIVE_APP)
+            }.onFailure { throwable ->
+                Log.w(TAG, "Failed to detach session bridge delegate", throwable)
+            }
+        }
+        catalogExtension?.let { installed ->
+            runCatching {
+                session.webExtensionController.setMessageDelegate(installed, null, CATALOG_NATIVE_APP)
+            }.onFailure { throwable ->
+                Log.w(TAG, "Failed to detach catalog session bridge delegate", throwable)
+            }
         }
     }
 

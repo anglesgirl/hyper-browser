@@ -73,6 +73,12 @@ class CatalogSearchDiagnosticsTest {
         assertFalse(safeError.contains("user:password"))
         assertFalse(safeError.contains("secret-value"))
         assertFalse(safeError.contains("token="))
+
+        val redactedSearchUrl = redactCatalogUrl(
+            "https://catalog.example/search/%E7%BE%8E%E5%B0%91?search=%E7%BE%8E%E5%B0%91&searchTarget=local",
+            "美少"
+        )
+        assertEquals("https://catalog.example/search/%7Bquery%7D", redactedSearchUrl)
     }
 
     @Test
@@ -89,5 +95,30 @@ class CatalogSearchDiagnosticsTest {
         assertEquals(WebRequestError.ERROR_CATEGORY_NETWORK, details.getInt("geckoErrorCategory"))
         assertEquals("network", details.getString("geckoErrorCategoryName"))
         assertTrue(details.has("causeTypes"))
+    }
+
+    @Test
+    fun staticTimeoutIsExportedAsTimeoutAndNotAsAnEmptyResult() = runBlocking {
+        val response = UnifiedCatalogSearch.search(
+            "美少",
+            CatalogPageFetcher { site, url ->
+                if (site.id == "whos") {
+                    CatalogFetchOutcome.TimedOut("Gecko 搜索请求超时（14 秒）")
+                } else {
+                    CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+                }
+            }
+        )
+        val runId = response.getString("diagnosticRunId")
+        val report = JSONObject(CatalogDiagnosticStore.get(runId)!!)
+        val whos = (0 until report.getJSONArray("sites").length())
+            .map { report.getJSONArray("sites").getJSONObject(it) }
+            .first { it.getString("siteId") == "whos" }
+        val fetch = whos.getJSONArray("fetches").getJSONObject(0)
+
+        assertEquals("timeout", fetch.getString("outcome"))
+        assertTrue(fetch.getString("message").contains("超时"))
+        assertEquals("failed", whos.getString("finalStatus"))
+        assertFalse(fetch.getString("outcome").contains("empty"))
     }
 }

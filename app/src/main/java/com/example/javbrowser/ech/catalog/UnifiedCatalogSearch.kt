@@ -84,6 +84,7 @@ internal sealed interface CatalogFetchOutcome {
     ) : CatalogFetchOutcome
     data class Rejected(val message: String, val error: Throwable? = null) : CatalogFetchOutcome
     data class Skipped(val message: String) : CatalogFetchOutcome
+    data class TimedOut(val message: String) : CatalogFetchOutcome
 }
 
 internal fun interface CatalogPageFetcher {
@@ -271,6 +272,7 @@ object UnifiedCatalogSearch {
             null,
             is CatalogFetchOutcome.Page -> Unit
             is CatalogFetchOutcome.Rejected -> return result("failed", fetched.message)
+            is CatalogFetchOutcome.TimedOut -> staticNetworkFailure = fetched.message
             is CatalogFetchOutcome.Skipped -> return result("unknown", fetched.message)
             is CatalogFetchOutcome.Redirect -> return result("failed", "原站重定向未能安全完成")
         }
@@ -419,6 +421,10 @@ object UnifiedCatalogSearch {
                 "failed",
                 "$fallbackReason；Gecko 动态渲染失败：${rendered.message}"
             )
+            is CatalogFetchOutcome.TimedOut -> result(
+                "failed",
+                "$fallbackReason；Gecko 动态渲染超时：${rendered.message}"
+            )
             is CatalogFetchOutcome.Skipped -> result(
                 "unknown",
                 "$fallbackReason；${rendered.message}，因此尚不能判断无结果"
@@ -487,7 +493,7 @@ object UnifiedCatalogSearch {
                 }
             } catch (error: TimeoutCancellationException) {
                 if (!currentCoroutineContext().isActive) throw error
-                return CatalogFetchOutcome.Rejected("Gecko 搜索请求超时（${REQUEST_TIMEOUT_MS / 1000} 秒）")
+                return CatalogFetchOutcome.TimedOut("Gecko 搜索请求超时（${REQUEST_TIMEOUT_MS / 1000} 秒）")
             }
             val location = response.headers.entries
                 .firstOrNull { it.key.equals("location", ignoreCase = true) }
@@ -528,6 +534,7 @@ object UnifiedCatalogSearch {
                 }
                 is CatalogFetchOutcome.Page,
                 is CatalogFetchOutcome.Rejected,
+                is CatalogFetchOutcome.TimedOut,
                 is CatalogFetchOutcome.Skipped -> return outcome
             }
         }
@@ -617,6 +624,7 @@ private fun CatalogFetchOutcome.diagnosticName(): String = when (this) {
     is CatalogFetchOutcome.Page -> "page"
     is CatalogFetchOutcome.Redirect -> "redirect"
     is CatalogFetchOutcome.Rejected -> "rejected"
+    is CatalogFetchOutcome.TimedOut -> "timeout"
     is CatalogFetchOutcome.Skipped -> "skipped"
 }
 
@@ -624,6 +632,7 @@ private fun CatalogFetchOutcome.diagnosticMessage(): String? = when (this) {
     is CatalogFetchOutcome.Page -> null
     is CatalogFetchOutcome.Redirect -> "Redirect returned; not followed by this fetch stage."
     is CatalogFetchOutcome.Rejected -> message
+    is CatalogFetchOutcome.TimedOut -> message
     is CatalogFetchOutcome.Skipped -> message
 }
 

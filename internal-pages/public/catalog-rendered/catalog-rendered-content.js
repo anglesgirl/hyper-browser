@@ -2,7 +2,7 @@
   "use strict";
 
   const SESSION_COMMAND_TARGET = "hyper.internal.sessionCommand";
-  const NATIVE_APP = "hyperBrowser";
+  const NATIVE_APP = "hyperBrowserCatalog";
   const MAX_HTML_CHARS = 2_000_000;
   const runtime = globalThis.browser?.runtime;
   if (!runtime?.connectNative) return;
