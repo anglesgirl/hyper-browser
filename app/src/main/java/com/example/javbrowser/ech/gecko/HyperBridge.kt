@@ -27,6 +27,7 @@ object HyperBridge {
         "data.launcherLayout",
         "catalog.sites",
         "catalog.search",
+        "catalog.diagnostics.export",
         "catalog.rankings",
         "catcatch.state",
         "settings.searchEngine.update",

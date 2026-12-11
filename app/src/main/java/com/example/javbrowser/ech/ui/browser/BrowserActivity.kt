@@ -63,6 +63,7 @@ import com.example.javbrowser.ech.browser.DownloadStore
 import com.example.javbrowser.ech.browser.mediaCandidateFromPayload
 import com.example.javbrowser.ech.browser.mergeMediaCandidate
 import com.example.javbrowser.ech.browser.FaviconRepository
+import com.example.javbrowser.ech.catalog.CatalogDiagnosticStore
 import com.example.javbrowser.ech.catalog.SalesRankingRepository
 import com.example.javbrowser.ech.catalog.UnifiedCatalogSearch
 import com.example.javbrowser.ech.backup.BrowserBackupManager
@@ -737,6 +738,39 @@ private fun BrowserScreen(
     fun bookmarksItemsResponse(): JSONObject =
         okItems(profileStore.observeBookmarks().value.toBookmarksJsonString(faviconStore))
 
+    var pendingCatalogDiagnosticsExport by remember { mutableStateOf<Pair<String, GeckoResult<Any>>?>(null) }
+    val catalogDiagnosticsExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val pending = pendingCatalogDiagnosticsExport ?: return@rememberLauncherForActivityResult
+        pendingCatalogDiagnosticsExport = null
+        if (uri == null) {
+            completeBridgeResult(pending.second, okData(JSONObject().put("canceled", true)))
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            runCatching {
+                val report = CatalogDiagnosticStore.get(pending.first)
+                    ?: error("诊断记录已过期，请重新搜索后导出。")
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)
+                        ?.bufferedWriter(Charsets.UTF_8)
+                        ?.use { writer -> writer.write(report) }
+                        ?: error("无法写入所选文件。")
+                }
+                JSONObject().put("message", "诊断 JSON 已保存。")
+            }.fold(
+                onSuccess = { response -> completeBridgeResult(pending.second, okData(response)) },
+                onFailure = { throwable ->
+                    completeBridgeResult(
+                        pending.second,
+                        JSONObject().put("ok", false).put("error", throwable.message ?: "诊断日志写入失败。")
+                    )
+                }
+            )
+        }
+    }
+
     var pendingWebAppIconPickResult by remember { mutableStateOf<GeckoResult<Any>?>(null) }
     var pendingWebAppIconPickKey by remember { mutableStateOf<String?>(null) }
     val webAppIconBridgeLauncher = rememberLauncherForActivityResult(
@@ -798,6 +832,27 @@ private fun BrowserScreen(
                         JSONObject().put("ok", false).put("error", throwable.message ?: "搜索失败，请稍后重试")
                     }
                     completeBridgeResult(result, response)
+                }
+                return result
+            }
+            "catalog.diagnostics.export" -> {
+                val runId = payload.optString("runId").trim()
+                if (runId.isBlank() || CatalogDiagnosticStore.get(runId) == null) {
+                    return bridgeError("当前诊断记录已过期，请重新搜索后导出。")
+                }
+                val result = GeckoResult<Any>()
+                pendingCatalogDiagnosticsExport = runId to result
+                scope.launch {
+                    runCatching {
+                        val shortId = runId.filter(Char::isLetterOrDigit).take(8).ifBlank { "search" }
+                        catalogDiagnosticsExportLauncher.launch("javbrowser-catalog-diagnostics-$shortId.json")
+                    }.onFailure { throwable ->
+                        pendingCatalogDiagnosticsExport = null
+                        completeBridgeResult(
+                            result,
+                            JSONObject().put("ok", false).put("error", throwable.message ?: "无法打开系统保存窗口。")
+                        )
+                    }
                 }
                 return result
             }

@@ -2,6 +2,8 @@ package com.example.javbrowser.ech.catalog
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
+import com.example.javbrowser.ech.browser.BrowserProfileStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -28,7 +30,9 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.URLEncoder
+import java.time.Instant
 import java.util.Locale
+import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -65,13 +69,20 @@ data class CatalogSiteSearchResult(
     val searchUrl: String,
     val status: String,
     val message: String,
-    val items: List<CatalogSearchItem>
+    val items: List<CatalogSearchItem>,
+    internal val diagnostics: JSONObject? = null
 )
 
 internal sealed interface CatalogFetchOutcome {
     data class Redirect(val url: String) : CatalogFetchOutcome
-    data class Page(val code: Int?, val url: String, val body: String) : CatalogFetchOutcome
-    data class Rejected(val message: String) : CatalogFetchOutcome
+    data class Page(
+        val code: Int?,
+        val url: String,
+        val body: String,
+        val contentType: String? = null,
+        val redirectCount: Int = 0
+    ) : CatalogFetchOutcome
+    data class Rejected(val message: String, val error: Throwable? = null) : CatalogFetchOutcome
     data class Skipped(val message: String) : CatalogFetchOutcome
 }
 
@@ -130,16 +141,20 @@ object UnifiedCatalogSearch {
         return search(
             rawQuery,
             CatalogPageFetcher { site, url -> fetchSitePage(site, url, executor) },
-            renderedPageFetcher
+            renderedPageFetcher,
+            diagnosticEnvironment(context.applicationContext)
         )
     }
 
     internal suspend fun search(
         rawQuery: String,
         pageFetcher: CatalogPageFetcher,
-        renderedPageFetcher: CatalogPageFetcher? = null
-    ): JSONObject =
-        withContext(Dispatchers.IO) {
+        renderedPageFetcher: CatalogPageFetcher? = null,
+        diagnosticEnvironment: JSONObject = JSONObject()
+    ): JSONObject {
+        val startedAt = System.currentTimeMillis()
+        val startedNanos = System.nanoTime()
+        return withContext(Dispatchers.IO) {
             val input = rawQuery.trim().take(160)
             require(input.isNotBlank()) { "请输入关键词或番号" }
             val detectedCode = codeRegex.find(input)?.value?.let(::normalizeCode)
@@ -151,10 +166,57 @@ object UnifiedCatalogSearch {
                     }
                 }.awaitAll()
             }
-            JSONObject().put("query", input).put("normalizedQuery", term)
-                .put("mode", if (detectedCode == null) "keyword" else "code")
+            val mode = if (detectedCode == null) "keyword" else "code"
+            val runId = UUID.randomUUID().toString()
+            val statusSummary = JSONObject().apply {
+                listOf("results", "empty", "action", "unknown", "failed").forEach { status ->
+                    put(status, results.count { it.status == status })
+                }
+            }
+            val diagnosticReport = JSONObject()
+                .put("schemaVersion", 1)
+                .put("runId", runId)
+                .put("startedAtEpochMs", startedAt)
+                .put("startedAtUtc", Instant.ofEpochMilli(startedAt).toString())
+                .put("elapsedMs", ((System.nanoTime() - startedNanos) / 1_000_000).coerceAtLeast(0))
+                .put("search", JSONObject()
+                    .put("query", input)
+                    .put("normalizedQuery", term)
+                    .put("mode", mode))
+                .put("runtime", diagnosticEnvironment)
+                .put("statusSummary", statusSummary)
+                .put("sites", JSONArray().apply {
+                    results.forEach { result -> put(result.diagnostics ?: JSONObject()) }
+                })
+            CatalogDiagnosticStore.save(runId, diagnosticReport.toString(2))
+            JSONObject()
+                .put("query", input)
+                .put("normalizedQuery", term)
+                .put("mode", mode)
+                .put("diagnosticRunId", runId)
                 .put("results", JSONArray().apply { results.forEach { put(it.toJson()) } })
         }
+    }
+
+    private fun diagnosticEnvironment(context: Context): JSONObject {
+        val settings = BrowserProfileStore.loadBrowserSettings(context.applicationContext)
+        val versionName = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull().orEmpty()
+        return JSONObject()
+            .put("applicationId", context.packageName)
+            .put("versionName", versionName)
+            .put("androidSdk", Build.VERSION.SDK_INT)
+            .put("androidRelease", Build.VERSION.RELEASE)
+            .put("geckoViewVersion", "151.0.20260525130955")
+            .put("staticTransport", "GeckoWebExecutor on the shared GeckoRuntime")
+            .put("renderedTransport", "private GeckoSession on the same GeckoRuntime")
+            .put("anonymousStaticRequests", true)
+            .put("dohEnabled", settings.dohEnabled)
+            .put("echEnabled", settings.echEnabled)
+            .put("httpsOnlyEnabled", settings.httpsOnlyEnabled)
+            .put("echFallbackToOriginWhenAllFailed", !settings.echEnabled)
+    }
 
     private suspend fun searchSite(
         site: CatalogSearchSite,
@@ -164,15 +226,40 @@ object UnifiedCatalogSearch {
         renderedPageFetcher: CatalogPageFetcher?
     ): CatalogSiteSearchResult {
         val url = site.searchUrl(term)
+        val trace = CatalogSiteDiagnosticTrace(site, term, url)
         fun result(status: String, message: String, items: List<CatalogSearchItem> = emptyList()) =
-            CatalogSiteSearchResult(site.id, site.name, url, status, message, items)
+            CatalogSiteSearchResult(site.id, site.name, url, status, message, items, trace.finish(status))
+        fun finalize(value: CatalogSiteSearchResult) =
+            value.copy(diagnostics = trace.finish(value.status))
         if (!site.allows(url)) return result("failed", "搜尋網址不在本站允許網域內")
         var staticNetworkFailure: String? = null
+        val staticFetchStartedAt = System.nanoTime()
         val fetched = try {
-            pageFetcher.fetch(site, url)
+            pageFetcher.fetch(site, url).also { outcome ->
+                trace.recordFetch(
+                    phase = "static",
+                    outcome = outcome.diagnosticName(),
+                    durationMs = (System.nanoTime() - staticFetchStartedAt) / 1_000_000,
+                    requestedUrl = url,
+                    finalUrl = (outcome as? CatalogFetchOutcome.Page)?.url,
+                    statusCode = (outcome as? CatalogFetchOutcome.Page)?.code,
+                    body = (outcome as? CatalogFetchOutcome.Page)?.body,
+                    contentType = (outcome as? CatalogFetchOutcome.Page)?.contentType,
+                    redirectCount = (outcome as? CatalogFetchOutcome.Page)?.redirectCount ?: 0,
+                    message = outcome.diagnosticMessage(),
+                    error = (outcome as? CatalogFetchOutcome.Rejected)?.error
+                )
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            trace.recordFetch(
+                phase = "static",
+                outcome = "error",
+                durationMs = (System.nanoTime() - staticFetchStartedAt) / 1_000_000,
+                requestedUrl = url,
+                error = error
+            )
             if (isGeckoNetworkFailure(error)) {
                 staticNetworkFailure = catalogFailureMessage(error)
                 null
@@ -188,32 +275,103 @@ object UnifiedCatalogSearch {
             is CatalogFetchOutcome.Redirect -> return result("failed", "原站重定向未能安全完成")
         }
 
+        fun recordParse(
+            phase: String,
+            page: CatalogFetchOutcome.Page,
+            outcome: String,
+            startedAtNanos: Long,
+            selectorMatchCount: Int = 0,
+            candidateCardCount: Int = 0,
+            validDetailLinkCount: Int = 0,
+            recognizedCardCount: Int = 0,
+            emptyMarkerCount: Int = 0,
+            challengeDetected: Boolean = false,
+            loginDetected: Boolean = false,
+            parserErrorType: String? = null
+        ) {
+            trace.recordParse(JSONObject()
+                .put("phase", phase)
+                .put("outcome", outcome)
+                .put("elapsedMs", ((System.nanoTime() - startedAtNanos) / 1_000_000).coerceAtLeast(0))
+                .put("httpStatus", page.code ?: JSONObject.NULL)
+                .put("responseUrl", redactCatalogUrl(page.url, term))
+                .put("contentType", page.contentType ?: JSONObject.NULL)
+                .put("bodyBytes", page.body.toByteArray(Charsets.UTF_8).size)
+                .put("bodySha256", catalogBodySha256(page.body))
+                .put("resultLinkSelector", site.links)
+                .put("cardSelector", site.card)
+                .put("selectorMatchCount", selectorMatchCount)
+                .put("candidateCardCount", candidateCardCount)
+                .put("validDetailLinkCount", validDetailLinkCount)
+                .put("recognizedCardCount", recognizedCardCount)
+                .put("explicitEmptyMarkerCount", emptyMarkerCount)
+                .put("challengeDetected", challengeDetected)
+                .put("loginDetected", loginDetected)
+                .apply { parserErrorType?.let { put("parserErrorType", it) } })
+        }
+
         fun parsePage(page: CatalogFetchOutcome.Page, phase: String): CatalogSiteSearchResult {
-            if (!site.allows(page.url)) return result("failed", "${phase}页面最终地址不属于本站允许域名")
-            if (page.code == 429) return result("failed", "${phase}页面被网站暂时限制（HTTP 429），请稍后重试")
+            val parseStartedAt = System.nanoTime()
+            if (!site.allows(page.url)) {
+                recordParse(phase, page, "blocked_final_url", parseStartedAt)
+                return result("failed", "${phase}页面最终地址不属于本站允许域名")
+            }
+            if (page.code == 429) {
+                recordParse(phase, page, "http_rate_limited", parseStartedAt)
+                return result("failed", "${phase}页面被网站暂时限制（HTTP 429），请稍后重试")
+            }
             if (page.code != null && page.code !in 200..299) {
+                recordParse(phase, page, "http_error", parseStartedAt)
                 return result("failed", "${phase}页面暂时无法读取（HTTP ${page.code}）")
             }
             val document = try {
                 Jsoup.parse(page.body, page.url)
             } catch (error: Exception) {
+                recordParse(phase, page, "parse_error", parseStartedAt, parserErrorType = error.javaClass.name)
                 return result("unknown", "${phase}页面解析失败（${error.javaClass.simpleName}: ${error.message.orEmpty().take(120)}）；尚不能判断无结果")
             }
             val visibleText = document.body().text()
-            if (CHALLENGE.containsMatchIn(document.title() + " " + visibleText)) {
+            val anchors = document.select(site.links)
+            val candidateCardCount = document.select(site.card).size
+            val validDetailLinkCount = anchors.count { anchor ->
+                val target = anchor.absUrl("href")
+                site.allows(target) && site.detailPath.matches(target.toHttpUrlOrNull()?.encodedPath.orEmpty())
+            }
+            val challengeDetected = CHALLENGE.containsMatchIn(document.title() + " " + visibleText)
+            val loginDetected = LOGIN.containsMatchIn(document.title() + " " + visibleText.take(1200))
+            val emptyMarkerCount = document.select(
+                ".no-results, .no-result, .search-empty, .search-no-results, [data-search-empty=true]"
+            ).count { it.text().length < 500 && EMPTY.matches(it.text().trim()) } +
+                document.select("main h1, main h2, .search-results h1, .search-results h2")
+                    .count { it.text().length < 200 && EMPTY.matches(it.text().trim()) }
+            if (challengeDetected) {
+                recordParse(phase, page, "verification_required", parseStartedAt, anchors.size, candidateCardCount, validDetailLinkCount, challengeDetected = true, loginDetected = loginDetected, emptyMarkerCount = emptyMarkerCount)
                 return result("action", "${phase}页面要求验证；请打开原站完成验证，不能将其误报为无结果")
             }
-            if (LOGIN.containsMatchIn(document.title() + " " + visibleText.take(1200))) {
+            if (loginDetected) {
+                recordParse(phase, page, "login_required", parseStartedAt, anchors.size, candidateCardCount, validDetailLinkCount, challengeDetected = false, loginDetected = true, emptyMarkerCount = emptyMarkerCount)
                 return result("action", "${phase}页面要求登录，尚未取得结果")
             }
-            val explicitEmpty = document.select(".no-results, .no-result, .search-empty, .search-no-results, [data-search-empty=true]")
-                .any { it.text().length < 500 && EMPTY.matches(it.text().trim()) } ||
-                document.select("main h1, main h2, .search-results h1, .search-results h2")
-                    .any { it.text().length < 200 && EMPTY.matches(it.text().trim()) }
-            if (explicitEmpty) return result("empty", "${phase}页面明确显示没有搜索结果")
-            val items = document.select(site.links).mapNotNull { anchor ->
+            val explicitEmpty = emptyMarkerCount > 0
+            if (explicitEmpty) {
+                recordParse(phase, page, "explicitly_empty", parseStartedAt, anchors.size, candidateCardCount, validDetailLinkCount, emptyMarkerCount = emptyMarkerCount)
+                return result("empty", "${phase}页面明确显示没有搜索结果")
+            }
+            val items = anchors.mapNotNull { anchor ->
                 itemFrom(site, anchor, exactCode)
             }.distinctBy { it.url }.take(MAX_ITEMS)
+            val parseOutcome = if (items.isNotEmpty()) "results" else "unrecognized"
+            recordParse(
+                phase,
+                page,
+                parseOutcome,
+                parseStartedAt,
+                selectorMatchCount = anchors.size,
+                candidateCardCount = candidateCardCount,
+                validDetailLinkCount = validDetailLinkCount,
+                recognizedCardCount = items.size,
+                emptyMarkerCount = emptyMarkerCount
+            )
             return when {
                 items.isNotEmpty() -> result("results", "${phase}页面识别到 ${items.size} 条首屏结果", items)
                 else -> result("unknown", "${phase}页面未识别到结果卡片；不能据此判定无结果")
@@ -222,19 +380,41 @@ object UnifiedCatalogSearch {
 
         val staticResult = (fetched as? CatalogFetchOutcome.Page)?.let { parsePage(it, "静态") }
         if ((staticResult != null && staticResult.status != "unknown") || renderedPageFetcher == null) {
-            return staticResult ?: result("failed", staticNetworkFailure ?: "静态搜索请求失败")
+            return finalize(staticResult ?: result("failed", staticNetworkFailure ?: "静态搜索请求失败"))
         }
         val fallbackReason = staticNetworkFailure?.let { "静态搜索请求失败（$it）" }
             ?: "静态页面未识别结果卡片"
 
+        val renderedFetchStartedAt = System.nanoTime()
         val rendered = try {
-            renderedPageFetcher.fetch(site, url)
+            renderedPageFetcher.fetch(site, url).also { outcome ->
+                trace.recordFetch(
+                    phase = "rendered",
+                    outcome = outcome.diagnosticName(),
+                    durationMs = (System.nanoTime() - renderedFetchStartedAt) / 1_000_000,
+                    requestedUrl = url,
+                    finalUrl = (outcome as? CatalogFetchOutcome.Page)?.url,
+                    statusCode = (outcome as? CatalogFetchOutcome.Page)?.code,
+                    body = (outcome as? CatalogFetchOutcome.Page)?.body,
+                    contentType = (outcome as? CatalogFetchOutcome.Page)?.contentType,
+                    redirectCount = (outcome as? CatalogFetchOutcome.Page)?.redirectCount ?: 0,
+                    message = outcome.diagnosticMessage(),
+                    error = (outcome as? CatalogFetchOutcome.Rejected)?.error
+                )
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            trace.recordFetch(
+                phase = "rendered",
+                outcome = "error",
+                durationMs = (System.nanoTime() - renderedFetchStartedAt) / 1_000_000,
+                requestedUrl = url,
+                error = error
+            )
             return result("failed", "$fallbackReason；Gecko 动态渲染失败：${catalogFailureMessage(error)}")
         }
-        return when (rendered) {
+        val finalResult = when (rendered) {
             is CatalogFetchOutcome.Rejected -> result(
                 "failed",
                 "$fallbackReason；Gecko 动态渲染失败：${rendered.message}"
@@ -270,6 +450,7 @@ object UnifiedCatalogSearch {
                 }
             }
         }
+        return finalize(finalResult)
     }
 
     // GeckoView documents FETCH_* values as combinable flags; Android lint treats this IntDef as an enum.
@@ -327,7 +508,16 @@ object UnifiedCatalogSearch {
                 } catch (_: BodyTooLargeException) {
                     return CatalogFetchOutcome.Rejected("搜索页面超过安全读取大小")
                 }
-                CatalogFetchOutcome.Page(response.statusCode, currentUrl, body)
+                val contentType = response.headers.entries
+                    .firstOrNull { it.key.equals("content-type", ignoreCase = true) }
+                    ?.value
+                CatalogFetchOutcome.Page(
+                    response.statusCode,
+                    currentUrl,
+                    body,
+                    contentType = contentType,
+                    redirectCount = redirectCount
+                )
             }
             when (outcome) {
                 is CatalogFetchOutcome.Redirect -> {
@@ -421,6 +611,20 @@ object UnifiedCatalogSearch {
     private val LOGIN = Regex("sign in to continue|login to continue|請先登入|请先登录|需要登入", RegexOption.IGNORE_CASE)
     private val EMPTY = Regex("^(?:no (?:matching )?(?:search )?results?(?: found)?|nothing found|沒有(?:找到)?(?:符合)?(?:搜尋|搜索)?結果|未找到相關結果|該当する結果はありません)[.!。！]*$", RegexOption.IGNORE_CASE)
     private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
+}
+
+private fun CatalogFetchOutcome.diagnosticName(): String = when (this) {
+    is CatalogFetchOutcome.Page -> "page"
+    is CatalogFetchOutcome.Redirect -> "redirect"
+    is CatalogFetchOutcome.Rejected -> "rejected"
+    is CatalogFetchOutcome.Skipped -> "skipped"
+}
+
+private fun CatalogFetchOutcome.diagnosticMessage(): String? = when (this) {
+    is CatalogFetchOutcome.Page -> null
+    is CatalogFetchOutcome.Redirect -> "Redirect returned; not followed by this fetch stage."
+    is CatalogFetchOutcome.Rejected -> message
+    is CatalogFetchOutcome.Skipped -> message
 }
 
 private class BodyTooLargeException : IOException()

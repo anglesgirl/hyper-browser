@@ -1,0 +1,93 @@
+package com.example.javbrowser.ech.catalog
+
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.mozilla.geckoview.WebRequestError
+
+class CatalogSearchDiagnosticsTest {
+    @Test
+    fun exportContainsUsefulParserCountsButNeverPageOrResultContent() = runBlocking {
+        val query = "private query phrase"
+        val resultTitle = "Diagnostic Result Title"
+        val resultPath = "/video/private-detail-123"
+        val response = UnifiedCatalogSearch.search(
+            query,
+            CatalogPageFetcher { site, url ->
+                val body = if (site.id == "avple") {
+                    "<div class='video-item'><a href='$resultPath'><span class='title'>$resultTitle</span></a></div>"
+                } else {
+                    "<html><body><main>no recognized cards</main></body></html>"
+                }
+                CatalogFetchOutcome.Page(200, url, body, contentType = "text/html; charset=utf-8")
+            }
+        )
+
+        val runId = response.getString("diagnosticRunId")
+        val reportText = CatalogDiagnosticStore.get(runId)
+        assertNotNull(reportText)
+        val report = JSONObject(reportText!!)
+        assertEquals(query, report.getJSONObject("search").getString("query"))
+        val sites = report.getJSONArray("sites")
+        val avple = (0 until sites.length())
+            .map { sites.getJSONObject(it) }
+            .first { it.getString("siteId") == "avple" }
+        val fetch = avple.getJSONArray("fetches").getJSONObject(0)
+        val parse = avple.getJSONArray("parses").getJSONObject(0)
+
+        assertEquals("page", fetch.getString("outcome"))
+        assertEquals("text/html; charset=utf-8", fetch.getString("contentType"))
+        assertTrue(fetch.has("durationMs"))
+        assertTrue(fetch.has("bodySha256"))
+        assertEquals("results", parse.getString("outcome"))
+        assertEquals(1, parse.getInt("selectorMatchCount"))
+        assertEquals(1, parse.getInt("candidateCardCount"))
+        assertEquals(1, parse.getInt("validDetailLinkCount"))
+        assertEquals(1, parse.getInt("recognizedCardCount"))
+        assertFalse(reportText.contains(resultTitle))
+        assertFalse(reportText.contains(resultPath))
+        assertFalse(reportText.contains("<div"))
+    }
+
+    @Test
+    fun urlAndErrorTextAreRedactedWithoutRemovingDiagnosticMeaning() {
+        val safeUrl = redactCatalogUrl(
+            "https://catalog.example/search/private%20phrase?token=secret-value#results",
+            "private phrase"
+        )
+        val safeText = redactCatalogText("Request for private phrase failed", "private phrase")
+        val safeError = redactCatalogText(
+            "Failed at https://user:password@catalog.example/search?token=secret-value#results",
+            "private phrase"
+        )
+
+        assertTrue(safeUrl.startsWith("https://catalog.example/"))
+        assertFalse(safeUrl.contains("private", ignoreCase = true))
+        assertFalse(safeUrl.contains("secret-value"))
+        assertFalse(safeUrl.contains("token="))
+        assertEquals("Request for {query} failed", safeText)
+        assertFalse(safeError.contains("user:password"))
+        assertFalse(safeError.contains("secret-value"))
+        assertFalse(safeError.contains("token="))
+    }
+
+    @Test
+    fun geckoErrorMetadataKeepsNumericCodeAndCategory() {
+        val error = WebRequestError(
+            WebRequestError.ERROR_NET_RESET,
+            WebRequestError.ERROR_CATEGORY_NETWORK
+        )
+
+        val details = catalogErrorDetails(error, "search phrase")
+
+        assertEquals(WebRequestError.ERROR_NET_RESET, details.getInt("geckoErrorCode"))
+        assertEquals("0x93", details.getString("geckoErrorCodeHex"))
+        assertEquals(WebRequestError.ERROR_CATEGORY_NETWORK, details.getInt("geckoErrorCategory"))
+        assertEquals("network", details.getString("geckoErrorCategoryName"))
+        assertTrue(details.has("causeTypes"))
+    }
+}

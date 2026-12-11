@@ -38,6 +38,7 @@ type CatalogSearchResponse = {
   query: string;
   normalizedQuery: string;
   mode: "keyword" | "code";
+  diagnosticRunId?: string;
   results: CatalogSiteResult[];
 };
 type SalesRankingItem = {
@@ -176,6 +177,7 @@ type HyperBridgeMessageType =
   | "data.launcherLayout"
   | "catalog.sites"
   | "catalog.search"
+  | "catalog.diagnostics.export"
   | "catalog.rankings"
   | "catcatch.state"
   | "launcher.layout.save"
@@ -262,6 +264,7 @@ type HyperBrowserApi = {
   requestCatCatchState(): Promise<CatCatchState>;
   requestCatalogSites(): Promise<CatalogSite[]>;
   searchCatalog(query: string): Promise<CatalogSearchResponse>;
+  exportCatalogDiagnostics(runId: string): Promise<BackupActionResult & { canceled?: boolean }>;
   requestSalesRankings(forceRefresh?: boolean): Promise<SalesRankingResponse>;
   requestHomeData(): Promise<HistoryItem[]>;
   requestAppsData(): Promise<WebAppItem[]>;
@@ -381,6 +384,10 @@ window.hyperBrowser = {
   },
   searchCatalog(query) {
     return requestObject<CatalogSearchResponse>("catalog.search", { query });
+  },
+  exportCatalogDiagnostics(runId) {
+    return send("catalog.diagnostics.export", { runId })
+      .then((response) => response.data as BackupActionResult & { canceled?: boolean });
   },
   requestSalesRankings(forceRefresh = false) {
     return requestObject<SalesRankingResponse>("catalog.rankings", { forceRefresh: forceRefresh ? "true" : "false" });

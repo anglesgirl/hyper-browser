@@ -14,7 +14,7 @@ type SiteResult = {
   message: string;
   items: SearchItem[];
 };
-type SearchResponse = { query: string; normalizedQuery: string; mode: "keyword" | "code"; results: SiteResult[] };
+type SearchResponse = { query: string; normalizedQuery: string; mode: "keyword" | "code"; diagnosticRunId?: string; results: SiteResult[] };
 type RankingItem = {
   rank: number | null;
   title: string;
@@ -75,6 +75,7 @@ function HomePage() {
   const searchRequestId = useRef(0);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
+  const [diagnosticExportMessage, setDiagnosticExportMessage] = useState("");
   const [searchResponse, setSearchResponse] = useState<SearchResponse | null>(null);
   const [rankings, setRankings] = useState<Rankings | null>(null);
   const [rankingLoading, setRankingLoading] = useState(false);
@@ -149,6 +150,7 @@ function HomePage() {
     setPage("search");
     setSearching(true);
     setSearchError("");
+    setDiagnosticExportMessage("");
     setSearchResponse(null);
     try {
       const result = await window.hyperBrowser.searchCatalog(text);
@@ -159,6 +161,21 @@ function HomePage() {
       }
     } finally {
       if (requestId === searchRequestId.current) setSearching(false);
+    }
+  }
+
+  async function exportSearchDiagnostics() {
+    const runId = searchResponse?.diagnosticRunId;
+    if (!runId) {
+      setDiagnosticExportMessage("当前搜索没有可导出的诊断记录，请重新搜索后再试。");
+      return;
+    }
+    setDiagnosticExportMessage("正在打开系统保存位置…");
+    try {
+      const result = await window.hyperBrowser.exportCatalogDiagnostics(runId);
+      setDiagnosticExportMessage(result.canceled ? "已取消导出。" : result.message || "诊断 JSON 已保存。");
+    } catch (error) {
+      setDiagnosticExportMessage(error instanceof Error ? error.message : "诊断日志导出失败。");
     }
   }
 
@@ -301,6 +318,13 @@ function HomePage() {
           {searchResponse && (
             <>
               <p className="result-summary">{searchResponse.mode === "code" ? "番号优先匹配" : "关键词搜索"} · 共检查 {searchResponse.results.length} 个站点</p>
+              <div className="diagnostic-export-card">
+                <p>导出文件会包含本次搜索词、各站耗时、HTTP/Gecko 错误和页面识别计数；不会包含 Cookie、页面 HTML、结果标题或结果链接。分享前请确认搜索词可提供。</p>
+                <button className="secondary-button" type="button" onClick={() => void exportSearchDiagnostics()} disabled={!searchResponse.diagnosticRunId || diagnosticExportMessage === "正在打开系统保存位置…"}>
+                  {diagnosticExportMessage === "正在打开系统保存位置…" ? "准备导出…" : "导出诊断 JSON"}
+                </button>
+                {diagnosticExportMessage && <span role="status">{diagnosticExportMessage}</span>}
+              </div>
               <div className="site-results">
                 {searchResponse.results.map((result, index) => (
                   <details className={`site-result status-${result.status}`} key={result.id} open={result.status === "results" && index < 3}>

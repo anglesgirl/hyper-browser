@@ -58,11 +58,11 @@ internal class GeckoRenderedPageFetcher(
             }
         } catch (error: TimeoutCancellationException) {
             if (!currentCoroutineContext().isActive) throw error
-            CatalogFetchOutcome.Rejected("Gecko 动态渲染超时（${RENDER_TIMEOUT_MS / 1000} 秒）")
+            CatalogFetchOutcome.Rejected("Gecko 动态渲染超时（${RENDER_TIMEOUT_MS / 1000} 秒）", error)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            CatalogFetchOutcome.Rejected(catalogFailureMessage(error))
+            CatalogFetchOutcome.Rejected(catalogFailureMessage(error), error)
         }
     }
 
@@ -146,7 +146,8 @@ internal class GeckoRenderedPageFetcher(
                     { error ->
                         finish(
                             CatalogFetchOutcome.Rejected(
-                                catalogFailureMessage(error ?: IllegalStateException("Gecko DOM extraction failed"))
+                                catalogFailureMessage(error ?: IllegalStateException("Gecko DOM extraction failed")),
+                                error
                             )
                         )
                     }
@@ -171,7 +172,7 @@ internal class GeckoRenderedPageFetcher(
                     uri: String?,
                     error: WebRequestError
                 ): GeckoResult<String>? {
-                    finish(CatalogFetchOutcome.Rejected(catalogFailureMessage(error)))
+                    finish(CatalogFetchOutcome.Rejected(catalogFailureMessage(error), error))
                     return null
                 }
             }
@@ -207,12 +208,12 @@ internal class GeckoRenderedPageFetcher(
                         session.open(runtime)
                         session.loadUri(initialUrl)
                     } catch (error: Exception) {
-                        finish(CatalogFetchOutcome.Rejected(catalogFailureMessage(error)))
+                        finish(CatalogFetchOutcome.Rejected(catalogFailureMessage(error), error))
                     }
                 }
             }
         } catch (error: Exception) {
-            finish(CatalogFetchOutcome.Rejected(catalogFailureMessage(error)))
+            finish(CatalogFetchOutcome.Rejected(catalogFailureMessage(error), error))
         }
     }
 

@@ -1,0 +1,159 @@
+package com.example.javbrowser.ech.catalog
+
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import org.mozilla.geckoview.WebRequestError
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.util.LinkedHashMap
+import java.util.Locale
+
+private val catalogTextUrlPattern = Regex("""(?i)https?://[^\s<>"']+""")
+
+/** Keeps only a few recent search reports in memory so the trusted internal page can export one. */
+internal object CatalogDiagnosticStore {
+    private const val MAX_REPORTS = 4
+    private val reports = LinkedHashMap<String, String>()
+
+    fun save(runId: String, report: String) {
+        synchronized(reports) {
+            reports.remove(runId)
+            reports[runId] = report
+            while (reports.size > MAX_REPORTS) {
+                val oldest = reports.entries.iterator()
+                if (!oldest.hasNext()) break
+                oldest.next()
+                oldest.remove()
+            }
+        }
+    }
+
+    fun get(runId: String): String? = synchronized(reports) { reports[runId] }
+}
+
+internal class CatalogSiteDiagnosticTrace(
+    private val site: CatalogSearchSite,
+    private val query: String,
+    private val searchUrl: String
+) {
+    private val fetches = JSONArray()
+    private val parses = JSONArray()
+
+    fun recordFetch(
+        phase: String,
+        outcome: String,
+        durationMs: Long,
+        requestedUrl: String,
+        finalUrl: String? = null,
+        statusCode: Int? = null,
+        body: String? = null,
+        contentType: String? = null,
+        redirectCount: Int = 0,
+        message: String? = null,
+        error: Throwable? = null
+    ) {
+        val event = JSONObject()
+            .put("phase", phase)
+            .put("outcome", outcome)
+            .put("durationMs", durationMs.coerceAtLeast(0))
+            .put("requestedUrl", redactCatalogUrl(requestedUrl, query))
+        finalUrl?.let { event.put("finalUrl", redactCatalogUrl(it, query)) }
+        statusCode?.let { event.put("httpStatus", it) }
+        contentType?.let { event.put("contentType", it.take(120)) }
+        if (redirectCount > 0) event.put("redirectCount", redirectCount)
+        body?.let {
+            event.put("bodyBytes", it.toByteArray(Charsets.UTF_8).size)
+            event.put("bodySha256", catalogBodySha256(it))
+        }
+        message?.let { event.put("message", redactCatalogText(it, query).take(320)) }
+        error?.let { event.put("error", catalogErrorDetails(it, query)) }
+        fetches.put(event)
+    }
+
+    fun recordParse(details: JSONObject) {
+        parses.put(details)
+    }
+
+    fun finish(status: String): JSONObject = JSONObject()
+        .put("siteId", site.id)
+        .put("siteName", site.name)
+        .put("host", site.host)
+        .put("searchUrl", redactCatalogUrl(searchUrl, query))
+        .put("finalStatus", status)
+        .put("fetches", fetches)
+        .put("parses", parses)
+}
+
+internal fun redactCatalogUrl(url: String, query: String): String =
+    redactCatalogUrl(url, listOf(query))
+
+internal fun redactCatalogUrl(url: String, queries: List<String>): String {
+    val parsed = url.toHttpUrlOrNull() ?: return "[invalid-url]"
+    var safePath = parsed.encodedPath
+    queries.flatMap(::encodedQueryVariants)
+        .distinct()
+        .sortedByDescending(String::length)
+        .forEach { value -> safePath = safePath.replace(value, "{query}", ignoreCase = true) }
+    return parsed.newBuilder()
+        .username("")
+        .password("")
+        .encodedPath(safePath)
+        .query(null)
+        .fragment(null)
+        .build()
+        .toString()
+}
+
+internal fun redactCatalogText(value: String, query: String): String {
+    val redactedQuery = encodedQueryVariants(query)
+        .distinct()
+        .sortedByDescending(String::length)
+        .fold(value) { text, term -> text.replace(term, "{query}", ignoreCase = true) }
+    return catalogTextUrlPattern.replace(redactedQuery) { match ->
+        val rawUrl = match.value
+        val suffix = rawUrl.takeLastWhile { it in ".,;:!?)]}" }
+        val url = rawUrl.dropLast(suffix.length)
+        redactCatalogUrl(url, query) + suffix
+    }
+}
+
+internal fun catalogBodySha256(body: String): String = MessageDigest
+    .getInstance("SHA-256")
+    .digest(body.toByteArray(Charsets.UTF_8))
+    .joinToString("") { "%02x".format(Locale.ROOT, it) }
+
+internal fun catalogErrorDetails(error: Throwable, query: String): JSONObject {
+    val chain = generateSequence(error as Throwable?) { cause ->
+        cause.cause?.takeUnless { it === cause }
+    }.take(8).toList()
+    val geckoError = chain.filterIsInstance<WebRequestError>().firstOrNull()
+    val safeSummary = geckoError?.let(::catalogFailureMessage) ?: error.javaClass.simpleName
+    val details = JSONObject()
+        .put("type", error.javaClass.name)
+        .put("causeTypes", JSONArray().apply { chain.forEach { put(it.javaClass.name) } })
+        .put("summary", redactCatalogText(safeSummary, query).take(240))
+    if (geckoError != null) {
+        val category = when (geckoError.category) {
+            WebRequestError.ERROR_CATEGORY_NETWORK -> "network"
+            WebRequestError.ERROR_CATEGORY_SECURITY -> "security"
+            WebRequestError.ERROR_CATEGORY_CONTENT -> "content"
+            WebRequestError.ERROR_CATEGORY_URI -> "uri"
+            WebRequestError.ERROR_CATEGORY_PROXY -> "proxy"
+            WebRequestError.ERROR_CATEGORY_SAFEBROWSING -> "safebrowsing"
+            else -> "unknown"
+        }
+        details
+            .put("geckoErrorCode", geckoError.code)
+            .put("geckoErrorCodeHex", "0x${geckoError.code.toString(16)}")
+            .put("geckoErrorCategory", geckoError.category)
+            .put("geckoErrorCategoryName", category)
+    }
+    return details
+}
+
+private fun encodedQueryVariants(query: String): List<String> {
+    if (query.isBlank()) return emptyList()
+    val formEncoded = URLEncoder.encode(query, "UTF-8")
+    return listOf(query, formEncoded, formEncoded.replace("+", "%20"))
+}
