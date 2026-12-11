@@ -1,6 +1,6 @@
 package com.example.javbrowser.ech.catalog
 
-import androidx.annotation.SuppressLint
+import android.annotation.SuppressLint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
