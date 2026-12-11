@@ -48,6 +48,10 @@ android {
 
 }
 
+android.sourceSets.getByName("main").assets.srcDir(
+    layout.buildDirectory.dir("generated/cat-catch-assets")
+)
+
 val internalPagesDir = rootProject.layout.projectDirectory.dir("internal-pages")
 
 val pnpmInstallInternalPages = tasks.register<Exec>("pnpmInstallInternalPages") {
@@ -68,18 +72,15 @@ val buildInternalPages = tasks.register<Exec>("buildInternalPages") {
     inputs.file(internalPagesDir.file("tsconfig.json"))
     outputs.dir(layout.projectDirectory.dir("src/main/assets"))
     commandLine(pnpmCommand("build"))
-    doLast {
-        // Keep the complete Firefox WebExtension payload, including its underscore-prefixed
-        // _locales directory, in the APK assets after Vite stages the internal pages.
-        copy {
-            from(internalPagesDir.dir("public/cat-catch"))
-            into(layout.projectDirectory.dir("src/main/assets/cat-catch"))
-        }
-    }
+}
+
+val syncCatCatchLocales = tasks.register<Copy>("syncCatCatchLocales") {
+    from(internalPagesDir.dir("public/cat-catch/_locales"))
+    into(layout.buildDirectory.dir("generated/cat-catch-assets/cat-catch/_locales"))
 }
 
 tasks.named("preBuild") {
-    dependsOn(buildInternalPages)
+    dependsOn(buildInternalPages, syncCatCatchLocales)
 }
 
 kotlin {
