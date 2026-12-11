@@ -203,11 +203,17 @@ object UnifiedCatalogSearch {
                 .cacheMode(WebRequest.CACHE_MODE_NO_STORE)
                 .build()
             val response = withTimeout(REQUEST_TIMEOUT_MS) {
-                executor.fetch(
-                    request,
-                    GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS or
-                        GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS
-                ).awaitResponse()
+                // GeckoWebExecutor needs an Android Looper when the request is started.
+                // Search fan-out runs on Dispatchers.IO, so create the Gecko request on main
+                // before awaiting its asynchronous response back on the caller dispatcher.
+                val geckoRequest = withContext(Dispatchers.Main.immediate) {
+                    executor.fetch(
+                        request,
+                        GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS or
+                            GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS
+                    )
+                }
+                geckoRequest.awaitResponse()
             }
             val location = response.headers.entries
                 .firstOrNull { it.key.equals("location", ignoreCase = true) }

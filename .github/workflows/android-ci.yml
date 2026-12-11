@@ -87,6 +87,9 @@ jobs:
           grep -F 'app.extensions.installBundledCatCatch()' "$activity"
           grep -F 'app.extensions.installBundledUBlockOrigin()' "$activity"
           grep -F 'GeckoWebExecutor(GeckoRuntimeProvider.get(context))' "$activity"
+          grep -F 'val geckoRequest = withContext(Dispatchers.Main.immediate) {' "$search"
+          grep -F 'executor.fetch(' "$search"
+          grep -F 'geckoRequest.awaitResponse()' "$search"
           grep -F 'GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS' "$search"
           grep -F 'GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS' "$search"
           grep -F 'WebRequest.CACHE_MODE_NO_STORE' "$search"
@@ -123,6 +126,7 @@ jobs:
           import json
           import sys
           import zipfile
+          from pathlib import Path
 
           with zipfile.ZipFile(sys.argv[1]) as archive:
               for asset in (
@@ -133,6 +137,19 @@ jobs:
                   assert manifest.get("manifest_version") == 3, f"{asset}: expected MV3"
                   assert "_execute_action" in manifest.get("commands", {}), f"{asset}: missing MV3 action command"
                   assert "_execute_browser_action" not in manifest.get("commands", {}), f"{asset}: obsolete command remains"
+              cat_catch_locales = sorted(
+                  path.relative_to(Path("internal-pages/public/cat-catch")).as_posix()
+                  for path in Path("internal-pages/public/cat-catch/_locales").glob("*/messages.json")
+              )
+              assert cat_catch_locales, "Cat Catch source locales are missing"
+              for locale_file in cat_catch_locales:
+                  asset = f"assets/cat-catch/{locale_file}"
+                  assert asset in archive.namelist(), f"APK is missing Cat Catch locale asset: {asset}"
+              manifest = json.loads(archive.read("assets/cat-catch/manifest.json"))
+              default_locale_file = f"assets/cat-catch/_locales/{manifest['default_locale']}/messages.json"
+              assert default_locale_file in archive.namelist(), (
+                  f"APK declares default_locale but omits {default_locale_file}"
+              )
           PY
           unzip -p "$apk" assets/cat-catch/manifest.json | grep -F '"version": "2.7.4"'
           unzip -p "$apk" assets/cat-catch/manifest.json | grep -F '"id": "xifangczy@gmail.com"'
