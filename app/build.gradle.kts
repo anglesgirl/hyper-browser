@@ -68,6 +68,14 @@ val buildInternalPages = tasks.register<Exec>("buildInternalPages") {
     inputs.file(internalPagesDir.file("tsconfig.json"))
     outputs.dir(layout.projectDirectory.dir("src/main/assets"))
     commandLine(pnpmCommand("build"))
+    doLast {
+        // Keep the complete Firefox WebExtension payload, including its underscore-prefixed
+        // _locales directory, in the APK assets after Vite stages the internal pages.
+        copy {
+            from(internalPagesDir.dir("public/cat-catch"))
+            into(layout.projectDirectory.dir("src/main/assets/cat-catch"))
+        }
+    }
 }
 
 tasks.named("preBuild") {
