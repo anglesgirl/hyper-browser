@@ -145,6 +145,10 @@ jobs:
               for locale_file in cat_catch_locales:
                   asset = f"assets/cat-catch/{locale_file}"
                   assert asset in archive.namelist(), f"APK is missing Cat Catch locale asset: {asset}"
+                  source_file = Path("internal-pages/public/cat-catch") / locale_file
+                  assert archive.read(asset) == source_file.read_bytes(), (
+                      f"APK locale differs from Cat Catch source: {asset}"
+                  )
               manifest = json.loads(archive.read("assets/cat-catch/manifest.json"))
               default_locale_file = f"assets/cat-catch/_locales/{manifest['default_locale']}/messages.json"
               assert default_locale_file in archive.namelist(), (

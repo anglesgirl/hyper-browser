@@ -48,10 +48,6 @@ android {
 
 }
 
-android.sourceSets.getByName("main").assets.srcDir(
-    layout.buildDirectory.dir("generated/cat-catch-assets")
-)
-
 val internalPagesDir = rootProject.layout.projectDirectory.dir("internal-pages")
 
 val pnpmInstallInternalPages = tasks.register<Exec>("pnpmInstallInternalPages") {
@@ -74,13 +70,8 @@ val buildInternalPages = tasks.register<Exec>("buildInternalPages") {
     commandLine(pnpmCommand("build"))
 }
 
-val syncCatCatchLocales = tasks.register<Copy>("syncCatCatchLocales") {
-    from(internalPagesDir.dir("public/cat-catch/_locales"))
-    into(layout.buildDirectory.dir("generated/cat-catch-assets/cat-catch/_locales"))
-}
-
 tasks.named("preBuild") {
-    dependsOn(buildInternalPages, syncCatCatchLocales)
+    dependsOn(buildInternalPages)
 }
 
 kotlin {
