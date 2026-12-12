@@ -818,6 +818,188 @@ class UnifiedCatalogSearchTest {
         assertEquals("skipped", renderedFetch.getString("outcome"))
         assertEquals("content_bridge", renderedFetch.getString("diagnosticStage"))
         assertEquals("catalog_port_timeout", renderedFetch.getString("diagnosticCode"))
-        assertEquals(0, avjoyDiagnostics.getJSONArray("parses").length())
+        // Static fallback is attempted after the bridge failure, but the site
+        // stays classified as a bridge failure, not a parser failure.
+        assertEquals("content_bridge", avjoyDiagnostics.getString("failureClass"))
+        val phases = (0 until avjoyDiagnostics.getJSONArray("fetches").length())
+            .map { avjoyDiagnostics.getJSONArray("fetches").getJSONObject(it).getString("phase") }
+        assertTrue(phases.contains("static_fallback"))
+    }
+
+    @Test
+    fun keywordResultsExtractSlugCodeCoverVariantsAndBadgeTags() = runBlocking {
+        fun bodyFor(siteId: String): String = when (siteId) {
+                    // Code only in slug; cover only in srcset; badge carries tags.
+                    "avple" -> """
+                        <div class="video-item">
+                          <a href="/video/ssis-123-example"><img srcset="/covers/ssis-123.jpg 1x, /covers/big.jpg 2x"></a>
+                          <span class="title">Plain title</span><span class="badge">中文字幕</span>
+                        </div>
+                        <div class="video-item">
+                          <a href="/video/generic-2"><img src="data:image/gif;base64,R0lGOD"></a>
+                          <span class="title">Generic clip</span>
+                        </div>
+                    """.trimIndent()
+                    // JAVDAY-style background-image poster, no <img> at all.
+                    "javday" -> """
+                        <a class="videoBox" href="/videos/ipx-456-example">
+                          <div class="videoBox-cover" style="background-image:url('/covers/ipx-456.jpg')"></div>
+                          <span class="title">Background poster clip</span>
+                        </a>
+                    """.trimIndent()
+                    // UUID detail path must not become a code.
+                    "javrate" -> """
+                        <div class="mgn-item"><a class="movie-card-link"
+                          href="/movie/detail/ab12cd34-5678-90ab-cdef-1234567890ab.html">
+                          <img src="/covers/uuid.jpg"><span class="title">Uuid clip</span></a></div>
+                    """.trimIndent()
+            else -> "<div class='no-results'>No results found</div>"
+        }
+        val response = UnifiedCatalogSearch.search(
+            "catalog sample",
+            CatalogPageFetcher { site, url ->
+                CatalogFetchOutcome.Page(200, url, bodyFor(site.id), contentType = "text/html; charset=utf-8")
+            },
+            CatalogPageFetcher { site, url ->
+                CatalogFetchOutcome.Page(200, url, bodyFor(site.id), contentType = "text/html; charset=utf-8")
+            }
+        )
+        fun resultFor(id: String) = (0 until response.getJSONArray("results").length())
+            .map { response.getJSONArray("results").getJSONObject(it) }
+            .first { it.getString("id") == id }
+
+        val avpleItems = resultFor("avple").getJSONArray("items")
+        assertEquals(2, avpleItems.length())
+        assertEquals("SSIS-123", avpleItems.getJSONObject(0).getString("code"))
+        assertTrue(avpleItems.getJSONObject(0).getString("coverUrl").contains("/covers/ssis-123.jpg"))
+        assertTrue(avpleItems.getJSONObject(0).getJSONArray("tags").toString().contains("中文字幕"))
+        assertTrue(avpleItems.getJSONObject(1).isNull("code"))
+
+        val javdayItem = resultFor("javday").getJSONArray("items").getJSONObject(0)
+        assertEquals("IPX-456", javdayItem.getString("code"))
+        assertTrue(javdayItem.getString("coverUrl").contains("/covers/ipx-456.jpg"))
+
+        val javrateItem = resultFor("javrate").getJSONArray("items").getJSONObject(0)
+        assertTrue(javrateItem.isNull("code"))
+    }
+
+    @Test
+    fun exactCodeSearchMatchesHyphenVariantsInTitleAndSlug() = runBlocking {
+        val response = UnifiedCatalogSearch.search(
+            "SSIS123",
+            CatalogPageFetcher { site, url ->
+                val body = when (site.id) {
+                    "avple" -> """
+                        <div class="video-item"><a href="/video/ssis123"><span class="title">Plain clip</span></a></div>
+                        <div class="video-item"><a href="/video/other"><span class="title">SSIS-123 titled clip</span></a></div>
+                        <div class="video-item"><a href="/video/ssis-124"><span class="title">Wrong code clip</span></a></div>
+                    """.trimIndent()
+                    else -> "<div class='no-results'>No results found</div>"
+                }
+                CatalogFetchOutcome.Page(200, url, body, contentType = "text/html; charset=utf-8")
+            }
+        )
+        assertEquals("SSIS-123", response.getString("normalizedQuery"))
+        val avple = (0 until response.getJSONArray("results").length())
+            .map { response.getJSONArray("results").getJSONObject(it) }
+            .first { it.getString("id") == "avple" }
+        assertEquals("results", avple.getString("status"))
+        assertEquals(2, avple.getJSONArray("items").length())
+        for (index in 0 until avple.getJSONArray("items").length()) {
+            assertEquals("SSIS-123", avple.getJSONArray("items").getJSONObject(index).getString("code"))
+        }
+    }
+
+    @Test
+    fun challengeWordingDoesNotDiscardRealCardsAndSectionHeaderIsNotTitle() = runBlocking {
+        val response = UnifiedCatalogSearch.search(
+            "catalog sample",
+            CatalogPageFetcher { site, url ->
+                val body = when (site.id) {
+                    "pigav" -> """
+                        <main><h2>大家都在搜</h2>
+                        <div class="video-item"><a href="/videos/ssis-123">
+                          <img src="/covers/a.jpg" alt="Real card title"></a></div>
+                        <p>verify you are human</p></main>
+                    """.trimIndent()
+                    else -> "<div class='no-results'>No results found</div>"
+                }
+                CatalogFetchOutcome.Page(200, url, body, contentType = "text/html; charset=utf-8")
+            }
+        )
+        val pigAv = (0 until response.getJSONArray("results").length())
+            .map { response.getJSONArray("results").getJSONObject(it) }
+            .first { it.getString("id") == "pigav" }
+        assertEquals("results", pigAv.getString("status"))
+        assertEquals("Real card title", pigAv.getJSONArray("items").getJSONObject(0).getString("title"))
+
+        val report = org.json.JSONObject(CatalogDiagnosticStore.get(response.getString("diagnosticRunId"))!!)
+        val pigAvDiagnostics = (0 until report.getJSONArray("sites").length())
+            .map { report.getJSONArray("sites").getJSONObject(it) }
+            .first { it.getString("siteId") == "pigav" }
+        assertEquals("results", pigAvDiagnostics.getString("failureClass"))
+    }
+
+    @Test
+    fun bridgeFailureFallsBackToParseableStaticPage() = runBlocking {
+        // 7MMTV actual server-side card structure (verified 2026-12-12):
+        // .col-item > .video > figure > a>img.lazyload[data-src], h3.video-title.
+        val response = UnifiedCatalogSearch.search(
+            "SSIS-123",
+            CatalogPageFetcher { site, url ->
+                val body = if (site.id == "7mmtv") {
+                    """
+                    <div class="row content"><div class="col-6 col-md-4 col-lg-3 col-item">
+                      <div class="video"><figure class="video-preview">
+                        <a href="/zh/av_content/123/ssis-123.html">
+                          <img class="lazyload" data-src="https://cdn.example/covers/ssis-123.jpg" alt="SSIS-123 clip">
+                        </a></figure>
+                        <h3 class="video-title"><a href="/zh/av_content/123/ssis-123.html">SSIS-123 clip</a></h3>
+                      </div></div></div>
+                    """.trimIndent()
+                } else {
+                    "<div class='no-results'>No results found</div>"
+                }
+                CatalogFetchOutcome.Page(200, url, body, contentType = "text/html; charset=utf-8")
+            },
+            CatalogPageFetcher { site, url ->
+                if (site.id == "7mmtv") {
+                    CatalogFetchOutcome.Skipped(
+                        "内容脚本通道未建立",
+                        diagnosticStage = "content_bridge",
+                        diagnosticCode = "catalog_port_timeout"
+                    )
+                } else {
+                    CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+                }
+            }
+        )
+        val sevenMm = (0 until response.getJSONArray("results").length())
+            .map { response.getJSONArray("results").getJSONObject(it) }
+            .first { it.getString("id") == "7mmtv" }
+        assertEquals("results", sevenMm.getString("status"))
+        assertEquals(1, sevenMm.getJSONArray("items").length())
+        assertEquals("SSIS-123", sevenMm.getJSONArray("items").getJSONObject(0).getString("code"))
+        assertTrue(sevenMm.getJSONArray("items").getJSONObject(0).getString("coverUrl")
+            .contains("/covers/ssis-123.jpg"))
+    }
+
+    @Test
+    fun snapshotSignatureWaitsForTitledCardsAndFlagsChallenge() {
+        val javday = UnifiedCatalogSearch.sites.first { it.id == "javday" }
+        val shell = "<html><body><div id='app' class='video-wrapper'></div></body></html>"
+        assertNull(UnifiedCatalogSearch.catalogSnapshotSignature(
+            javday, shell, "https://javday.app/search/wd/sample/"))
+        val ready = """
+            <a class="videoBox" href="/videos/ssis-123"><span class="title">Clip</span></a>
+        """.trimIndent()
+        val signature = UnifiedCatalogSearch.catalogSnapshotSignature(
+            javday, ready, "https://javday.app/search/wd/sample/")
+        assertTrue(signature!!.startsWith("cards:"))
+        assertEquals(signature, UnifiedCatalogSearch.catalogSnapshotSignature(
+            javday, ready, "https://javday.app/search/wd/sample/"))
+        assertEquals("blocked", UnifiedCatalogSearch.catalogSnapshotSignature(
+            javday, "<html><title>Just a moment...</title><body>Checking your browser</body></html>",
+            "https://javday.app/search/wd/sample/"))
     }
 }

@@ -525,7 +525,7 @@ object UnifiedCatalogSearch {
             .put("androidRelease", Build.VERSION.RELEASE)
             .put("geckoViewVersion", "151.0.20260525130955")
             .put("staticTransport", "GeckoWebExecutor on the shared GeckoRuntime")
-            .put("renderedTransport", "private GeckoSession on the same GeckoRuntime")
+            .put("renderedTransport", "shared-profile GeckoSession on the same GeckoRuntime (browser cookies reused, as upstream WebView search)")
             .put("anonymousStaticRequests", true)
             .put("dohEnabled", settings.dohEnabled)
             .put("echPreferenceEnabled", settings.echEnabled)
@@ -702,8 +702,15 @@ object UnifiedCatalogSearch {
                 return result("unknown", "${phase}页面解析失败（${error.javaClass.simpleName}: ${error.message.orEmpty().take(120)}）；尚不能判断无结果")
             }
             val visibleText = document.body().text()
-            val challengeDetected = CHALLENGE.containsMatchIn(document.title() + " " + visibleText)
-            val loginDetected = LOGIN.containsMatchIn(document.title() + " " + visibleText.take(1200))
+            // Positive evidence only (upstream SearchPageClassifier): challenge DOM
+            // markers or verification wording; a login redirect path is login evidence.
+            val challengeDetected = document.select(CHALLENGE_SELECTORS).isNotEmpty() ||
+                CHALLENGE.containsMatchIn(document.title() + " " + visibleText)
+            val loginPathDetected = page.url.toHttpUrlOrNull()?.encodedPath?.let {
+                Regex("/(?:login|signin|auth)(?:/|$)", RegexOption.IGNORE_CASE).containsMatchIn(it)
+            } == true
+            val loginDetected = loginPathDetected ||
+                LOGIN.containsMatchIn(document.title() + " " + visibleText.take(1200))
             if (candidateAlias != null && !site.allows("https://$candidateAlias/")) {
                 val identity = listOf(
                     document.title(),
@@ -723,24 +730,13 @@ object UnifiedCatalogSearch {
                 val target = anchor.absUrl("href")
                 pageSite.allows(target) && site.detailPath.matches(target.toHttpUrlOrNull()?.encodedPath.orEmpty())
             }
+            fun emptyMarkerEligible(element: Element): Boolean =
+                element.closest("nav, header, footer") == null && element.closest(site.card) == null
             val emptyMarkerCount = document.select(
-                ".no-results, .no-result, .search-empty, .search-no-results, [data-search-empty=true]"
-            ).count { it.text().length < 500 && EMPTY.matches(it.text().trim()) } +
-                document.select("main h1, main h2, .search-results h1, .search-results h2")
-                    .count { it.text().length < 200 && EMPTY.matches(it.text().trim()) }
-            if (challengeDetected) {
-                recordParse(phase, page, "verification_required", parseStartedAt, anchors.size, candidateCardCount, validDetailLinkCount, challengeDetected = true, loginDetected = loginDetected, emptyMarkerCount = emptyMarkerCount)
-                return result("action", "${phase}页面要求验证；请打开原站完成验证，不能将其误报为无结果")
-            }
-            if (loginDetected) {
-                recordParse(phase, page, "login_required", parseStartedAt, anchors.size, candidateCardCount, validDetailLinkCount, challengeDetected = false, loginDetected = true, emptyMarkerCount = emptyMarkerCount)
-                return result("action", "${phase}页面要求登录，尚未取得结果")
-            }
-            val explicitEmpty = emptyMarkerCount > 0
-            if (explicitEmpty) {
-                recordParse(phase, page, "explicitly_empty", parseStartedAt, anchors.size, candidateCardCount, validDetailLinkCount, emptyMarkerCount = emptyMarkerCount)
-                return result("empty", "${phase}页面明确显示没有搜索结果")
-            }
+                ".no-results, .no-result, .search-empty, .search-no-results, .search-results-empty, #no-results, [data-search-empty=true]"
+            ).count { emptyMarkerEligible(it) && it.text().length < 500 && EMPTY.matches(it.text().trim()) } +
+                document.select("main h1, main h2, [role=main] h1, [role=main] h2, .search-results h1, .search-results h2")
+                    .count { emptyMarkerEligible(it) && it.text().length < 200 && EMPTY.matches(it.text().trim()) }
             var validLinksWithoutTitle = 0
             var exactCodeFilteredItems = 0
             val items = anchors.mapNotNull { anchor ->
@@ -764,7 +760,17 @@ object UnifiedCatalogSearch {
                 .put("itemsWithTags", items.count { it.tags.isNotEmpty() })
                 .put("itemsWithoutTags", items.count { it.tags.isEmpty() })
                 .put("exactCodeFilteredItems", exactCodeFilteredItems)
-            val parseOutcome = if (items.isNotEmpty()) "results" else "unrecognized"
+            // Verification/login/empty wording elsewhere on the page must not
+            // discard real result cards (upstream classifier passes hasCards).
+            // Only a page with no titled detail cards can be action/empty.
+            val titledCardCount = items.size + exactCodeFilteredItems
+            val parseOutcome = when {
+                items.isNotEmpty() -> "results"
+                titledCardCount == 0 && challengeDetected -> "verification_required"
+                titledCardCount == 0 && loginDetected -> "login_required"
+                titledCardCount == 0 && emptyMarkerCount > 0 -> "explicitly_empty"
+                else -> "unrecognized"
+            }
             recordParse(
                 phase,
                 page,
@@ -775,13 +781,19 @@ object UnifiedCatalogSearch {
                 validDetailLinkCount = validDetailLinkCount,
                 recognizedCardCount = items.size,
                 emptyMarkerCount = emptyMarkerCount,
+                challengeDetected = challengeDetected,
+                loginDetected = loginDetected,
                 itemFieldCounts = itemFieldCounts,
                 pageStructure = if (parseOutcome == "unrecognized") {
                     catalogPageStructureSummary(site, pageSite, document)
                 } else null
             )
-            return when {
-                items.isNotEmpty() -> result("results", "${phase}页面识别到 ${items.size} 条首屏结果", items)
+            return when (parseOutcome) {
+                "results" -> result("results", "${phase}页面识别到 ${items.size} 条首屏结果", items)
+                "verification_required" ->
+                    result("action", "${phase}页面要求验证；请打开原站完成验证，不能将其误报为无结果")
+                "login_required" -> result("action", "${phase}页面要求登录，尚未取得结果")
+                "explicitly_empty" -> result("empty", "${phase}页面明确显示没有搜索结果")
                 else -> result("unknown", "${phase}页面未识别到结果卡片；不能据此判定无结果")
             }
         }
@@ -888,6 +900,57 @@ object UnifiedCatalogSearch {
                     }
                 }
             }
+        }
+        if (preferRenderedTransport && finalResult.status in setOf("unknown", "failed")) {
+            // Upstream tries the static page first and rendering as fallback;
+            // a bridge/transport failure must not discard a parseable static
+            // page (7MMTV/AvJoy search HTML carries the cards server-side).
+            val fallbackStartedAt = System.nanoTime()
+            val staticOutcome = try {
+                pageFetcher.fetch(site, url)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                trace.recordFetch(
+                    phase = "static_fallback",
+                    outcome = "error",
+                    durationMs = (System.nanoTime() - fallbackStartedAt) / 1_000_000,
+                    requestedUrl = url,
+                    message = catalogFailureMessage(error),
+                    error = error
+                )
+                null
+            }
+            if (staticOutcome != null) {
+                trace.recordFetch(
+                    phase = "static_fallback",
+                    outcome = staticOutcome.diagnosticName(),
+                    durationMs = (System.nanoTime() - fallbackStartedAt) / 1_000_000,
+                    requestedUrl = url,
+                    finalUrl = (staticOutcome as? CatalogFetchOutcome.Page)?.url,
+                    statusCode = (staticOutcome as? CatalogFetchOutcome.Page)?.code,
+                    body = (staticOutcome as? CatalogFetchOutcome.Page)?.body,
+                    contentType = (staticOutcome as? CatalogFetchOutcome.Page)?.contentType,
+                    redirectCount = (staticOutcome as? CatalogFetchOutcome.Page)?.redirectCount ?: 0,
+                    message = staticOutcome.diagnosticMessage(),
+                    error = (staticOutcome as? CatalogFetchOutcome.Rejected)?.error,
+                    transportObservation = (staticOutcome as? CatalogFetchOutcome.Page)?.transportObservation,
+                    diagnosticStage = (staticOutcome as? CatalogFetchOutcome.Skipped)?.diagnosticStage,
+                    diagnosticCode = (staticOutcome as? CatalogFetchOutcome.Skipped)?.diagnosticCode
+                )
+                val staticFallbackResult = (staticOutcome as? CatalogFetchOutcome.Page)
+                    ?.let { parsePage(it, "静态回退") }
+                if (staticFallbackResult != null &&
+                    staticFallbackResult.status in setOf("results", "empty", "action")
+                ) {
+                    return finalize(staticFallbackResult.copy(
+                        message = "动态渲染未取得结果（${finalResult.message}）；已改用静态页面：${staticFallbackResult.message}"
+                    ))
+                }
+            }
+            // Keep the original rendered classification (bridge failure stays
+            // unknown, network failure stays failed) rather than relabeling it
+            // as a parser failure.
         }
         return finalize(finalResult)
     }
@@ -997,35 +1060,133 @@ object UnifiedCatalogSearch {
         if (!site.detailPath.matches(path)) return null
         if (anchor.parents().any { it.tagName() in setOf("nav", "header", "footer") || it.hasClass("advertisement") }) return null
         val card = anchor.closest(site.card) ?: nearestResultCard(site, anchor, url) ?: anchor
-        val image = card.selectFirst("img")
+        // Section headers ("大家都在搜" etc.) are never a video title; skip them
+        // and fall through to img alt / link text (upstream SearchHtmlParser).
         val title = sequenceOf(
             anchor.attr("title"),
-            card.selectFirst(".title, .video-title, .video-name, .content-title, h2, h3, h4")?.text().orEmpty(),
-            image?.attr("alt").orEmpty(),
+            anchor.attr("aria-label"),
+            card.select(".title, .video-title, .video-name, .content-title, h2, h3, h4")
+                .firstOrNull { it.text().isNotBlank() && !isSectionHeader(it.text()) }?.text().orEmpty(),
+            anchor.selectFirst("img[alt]")?.attr("alt").orEmpty(),
+            card.selectFirst("img[alt]")?.attr("alt").orEmpty(),
             anchor.text()
-        ).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        ).map { it.trim() }
+            .firstOrNull { it.isNotBlank() && !isSectionHeader(it) }.orEmpty()
         if (title.isBlank()) {
             onMissingTitle()
             return null
         }
-        val titleCode = codeRegex.find(title)?.value?.let(::normalizeCode)
-        val linkedCode = codeRegex.find(url)?.value?.let(::normalizeCode)
-        val code = titleCode ?: linkedCode?.takeIf { exactCode != null && it == exactCode }
-        if (exactCode != null && code != exactCode) {
-            onExactCodeMismatch()
-            return null
+        val titleCode = extractCode(title)
+        // Keyword results often carry the code only in the detail slug; upstream
+        // extracted from title + href. Strict slug form (>=3 digits, bounded)
+        // keeps generic slugs ("avjoy-2") and UUID fragments from becoming codes.
+        val slugCode = extractSlugCode(path)
+        val rouCode = if (site.id == "rou_video" || site.id == "rou_series") {
+            extractCode(card.select("span.truncate").text())
+        } else null
+        var code = rouCode ?: titleCode ?: slugCode
+        if (exactCode != null) {
+            val exactEvidence = listOfNotNull(code, extractCode(url))
+                .any { comparableCode(it) == comparableCode(exactCode) }
+            if (!exactEvidence) {
+                onExactCodeMismatch()
+                return null
+            }
+            code = exactCode
         }
-        val imageUrl = image?.let { img ->
-            listOf("data-src", "data-original", "src").map { img.absUrl(it) }
-                .firstOrNull { value -> value.toHttpUrlOrNull()?.scheme == "https" }
-        }
-        val evidence = "$title $url"
+        val imageUrl = coverUrlFrom(card)
+        // Variant badges live in the card, not necessarily in the title.
+        val badgeText = card.select(".badge, .tag, .label, .chip, [class*=badge]")
+            .joinToString(" ") { it.text() }
+        val evidence = "$title $url $badgeText"
         val tags = buildList {
             if (evidence.contains("中文字幕") || evidence.contains("中文")) add("中文字幕")
             if (evidence.contains("uncensored", true) || evidence.contains("無碼")) add("無碼")
             if (Regex("(?i)(?<![a-z0-9])4k(?![a-z0-9])").containsMatchIn(evidence)) add("4K")
         }
         return CatalogSearchItem(title.take(240), url, imageUrl, code, tags)
+    }
+
+    /**
+     * Rendered-DOM readiness signature (upstream SearchDomReadiness): a page is
+     * ready when titled detail cards (or an explicit empty/challenge state) are
+     * present; the caller waits for two identical consecutive signatures so
+     * JS-rendered cards (JAVDAY shell, Whos/7MMTV) are not snapshotted early.
+     * In-memory only; never written to diagnostics.
+     */
+    internal fun catalogSnapshotSignature(site: CatalogSearchSite, html: String, url: String): String? {
+        val document = runCatching { Jsoup.parse(html, url) }.getOrNull() ?: return null
+        val titledPaths = document.select(site.links).mapNotNull { anchor ->
+            val target = anchor.absUrl("href").substringBefore('#')
+            val path = target.toHttpUrlOrNull()?.encodedPath ?: return@mapNotNull null
+            if (!site.allows(target) || !site.detailPath.matches(path)) return@mapNotNull null
+            val card = anchor.closest(site.card)
+            val hasTitle = anchor.attr("title").isNotBlank() || anchor.text().isNotBlank() ||
+                anchor.selectFirst("img[alt]")?.attr("alt").orEmpty().isNotBlank() ||
+                card?.selectFirst(".title, .video-title, .video-name, .content-title, h2, h3, h4")
+                    ?.text().orEmpty().isNotBlank()
+            path.takeIf { hasTitle }
+        }.distinct().sorted()
+        if (titledPaths.isNotEmpty()) return "cards:" + titledPaths.take(MAX_ITEMS).joinToString("|")
+        val visibleText = document.body().text()
+        if (document.select(CHALLENGE_SELECTORS).isNotEmpty() ||
+            CHALLENGE.containsMatchIn(document.title() + " " + visibleText)
+        ) return "blocked"
+        val empty = document.select(
+            ".no-results, .no-result, .search-empty, .search-no-results, .search-results-empty, #no-results, main h1, main h2"
+        ).any { it.text().length < 500 && EMPTY.matches(it.text().trim()) }
+        return if (empty) "empty" else null
+    }
+
+    private fun isSectionHeader(text: String): Boolean = text.trim() in SECTION_HEADERS
+
+    private fun extractCode(value: String): String? =
+        codeRegex.find(value)?.value?.let(::normalizeCode)
+
+    private fun comparableCode(value: String): String =
+        value.uppercase(Locale.ROOT).replace(Regex("[^A-Z0-9]"), "")
+
+    private fun extractSlugCode(path: String): String? {
+        val match = SLUG_CODE.find(path) ?: return null
+        val prefix = match.groupValues[2].ifBlank { match.groupValues[1] }.uppercase(Locale.ROOT)
+        if (prefix in SLUG_CODE_STOP_WORDS) return null
+        return normalizeCode(match.value.trim('/', '-', '_', '.'))
+    }
+
+    private fun coverUrlFrom(card: Element): String? {
+        // First <img> may be a placeholder/avatar; scan all card images and
+        // lazy-load attributes (incl. srcset) before giving up.
+        for (img in card.select("img")) {
+            for (attr in listOf("data-src", "data-lazy-src", "data-original", "src")) {
+                val value = img.absUrl(attr)
+                if (value.toHttpUrlOrNull()?.scheme == "https") return value
+            }
+            for (attr in listOf("data-srcset", "srcset")) {
+                val first = img.attr(attr).substringBefore(',').trim().substringBefore(' ')
+                if (first.isNotBlank()) {
+                    val value = img.absUrl("src").let { base ->
+                        runCatching { java.net.URI(base.ifBlank { img.baseUri() }).resolve(first).toString() }
+                            .getOrNull().orEmpty()
+                    }
+                    if (value.toHttpUrlOrNull()?.scheme == "https") return value
+                }
+            }
+        }
+        // Some sites paint the poster as a div background-image (JAVDAY
+        // .videoBox-cover upstream); cover-like classes first, this card only.
+        val candidates = listOf(card) + card.select("[style]")
+        val ordered = candidates.sortedBy { element ->
+            val cls = element.className().lowercase(Locale.ROOT)
+            if (cls.contains("cover") || cls.contains("thumb") || cls.contains("poster") ||
+                cls.contains("image") || cls.contains("preview")) 0 else 1
+        }
+        for (element in ordered) {
+            val raw = BACKGROUND_IMAGE_URL.find(element.attr("style"))?.groupValues?.get(1) ?: continue
+            val resolved = runCatching { java.net.URI(element.baseUri()).resolve(raw).toString() }
+                .getOrNull() ?: continue
+            if (resolved.toHttpUrlOrNull()?.scheme == "https") return resolved
+        }
+        return null
     }
 
     private fun nearestResultCard(site: CatalogSearchSite, anchor: Element, detailUrl: String): Element? {
@@ -1055,12 +1216,14 @@ object UnifiedCatalogSearch {
 
     private fun normalizeCode(value: String): String {
         val compact = value.trim().uppercase(Locale.ROOT).replace('_', '-').replace(Regex("\\s+"), "-")
-        return if (compact.startsWith("FC2")) {
+        if (compact.startsWith("FC2")) {
             val digits = Regex("\\d{5,10}").find(compact)?.value.orEmpty()
-            "FC2-PPV-$digits"
-        } else {
-            compact.replace(Regex("-+"), "-")
+            return "FC2-PPV-$digits"
         }
+        // "SSIS123" and "SSIS-123" are the same code; canonical form carries
+        // the hyphen (upstream SearchQueryNormalizer.extractCode).
+        val hyphenated = compact.replace(Regex("(?<=[A-Z])(?=\\d)"), "-")
+        return hyphenated.replace(Regex("-+"), "-")
     }
 
     private fun matchesKnownSiteIdentity(siteId: String, evidence: String): Boolean {
@@ -1124,9 +1287,25 @@ object UnifiedCatalogSearch {
     private const val TRACE_READ_TIMEOUT_MS = 5_000L
     private const val MAX_TRACE_BODY_BYTES = 16 * 1024L
     private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
-    private val CHALLENGE = Regex("just a moment|checking your browser|verify (?:that )?you are human|access denied|已被封鎖|驗證您是人類|確認您是真人", RegexOption.IGNORE_CASE)
+    private const val CHALLENGE_SELECTORS =
+        "#challenge-form, #cf-challenge-running, #cf-please-wait, .cf-browser-verification, #challenge-stage, #challenge-running"
+    private val CHALLENGE = Regex("just a moment|checking your browser|verify (?:that )?you are human|verifying you are human|performing security verification|access denied|已被封鎖|驗證您是人類|验证您是真人|確認您是真人|正在驗證|正在验证|檢查您的瀏覽器|检查您的浏览器", RegexOption.IGNORE_CASE)
     private val LOGIN = Regex("sign in to continue|login to continue|請先登入|请先登录|需要登入", RegexOption.IGNORE_CASE)
-    private val EMPTY = Regex("^(?:no (?:matching )?(?:search )?results?(?: found)?|nothing found|沒有(?:找到)?(?:符合)?(?:搜尋|搜索)?結果|未找到相關結果|該当する結果はありません)[.!。！]*$", RegexOption.IGNORE_CASE)
+    private val EMPTY = Regex("^(?:(?:sorry|抱歉|很抱歉)[,，!！:：.。]?\\s*)?(?:no (?:matching )?(?:search )?(?:results?|videos?|items?)(?: (?:were )?found)?|nothing (?:was )?found|沒有(?:找到)?(?:任何|符合條件的|符合的|相關的|相關)?(?:搜尋|搜索)?(?:結果|影片|項目)|查無(?:搜尋|搜索)?(?:結果|資料)|找不到(?:任何|符合條件的|符合的|相關)?(?:結果|影片|資料)|未找到(?:任何|相關的|相关的|相關|相关)?(?:搜尋|搜索)?(?:結果|结果|影片|视频)|検索結果(?:が|は)?(?:ありません|見つかりません)|該当する(?:動画|結果)(?:が|は)?ありません)(?:[.!。！:：,，\\s-].*)?$", RegexOption.IGNORE_CASE)
+    private val SLUG_CODE = Regex(
+        "(?i)(?:^|[/_-])(FC2[-_]?(?:PPV[-_]?)?\\d{5,10}|([A-Z]{2,10})[-_]?\\d{3,10}(?:[-_]\\d{2,5})?)(?=$|[/_.-])"
+    )
+    private val SLUG_CODE_STOP_WORDS = setOf(
+        "VIDEO", "VIDEOS", "WATCH", "DETAIL", "MOVIE", "MOVIES", "SEARCH", "CATEGORY",
+        "TAG", "TAGS", "PAGE", "POST", "PLAY", "CONTENT", "RESULT", "RESULTS"
+    )
+    private val BACKGROUND_IMAGE_URL = Regex("background-image\\s*:\\s*url\\(['\"]?([^)'\"]+)")
+    private val SECTION_HEADERS = setOf(
+        "大家都在搜", "热门搜索", "热门推荐", "正在热播", "最新上架", "最新视频",
+        "排行榜", "猜你喜欢", "相关推荐", "更多视频", "全部视频", "热门视频",
+        "精选推荐", "编辑推荐", "今日热门", "本周热门", "最新发布",
+        "Trending", "Trending Now", "Popular", "Recommended", "Latest Videos"
+    )
     private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
 }
 

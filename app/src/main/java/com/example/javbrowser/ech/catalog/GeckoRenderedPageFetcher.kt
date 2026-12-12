@@ -26,9 +26,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
- * Rendered-search transport and dynamic-search fallback. It uses a private
- * GeckoSession on the exact runtime used by GeckoWebExecutor, so ECH/DoH policy
- * remains in Gecko and there is no alternate WebView/OkHttp route.
+ * Rendered-search transport and dynamic-search fallback. It uses a
+ * shared-profile GeckoSession on the exact runtime used by GeckoWebExecutor,
+ * so ECH/DoH policy remains in Gecko and browser cookies (login / Cloudflare
+ * clearance the user already earned) are reused, as upstream JavBrowser's
+ * WebView search shares CookieManager. No alternate WebView/OkHttp route.
  *
  * DOM access is requested explicitly over the app's GeckoView WebExtension
  * bridge; the source-scoped content script never sends page content on its own.
@@ -75,7 +77,7 @@ internal class GeckoRenderedPageFetcher(
         val finished = AtomicBoolean(false)
         val session = GeckoSession(
             GeckoSessionSettings.Builder()
-                .usePrivateMode(true)
+                .usePrivateMode(false)
                 .allowJavascript(true)
                 .build()
         )
@@ -104,10 +106,12 @@ internal class GeckoRenderedPageFetcher(
             }
         }
 
+        var previousSignature: String? = null
+
         fun requestSnapshotWhenPortReady(deadline: Long) {
             if (finished.get()) return
             if (!HyperBridge.isCatalogSessionPortReady(session)) {
-                if (SystemClock.uptimeMillis() >= deadline) {
+                if (SystemClock.uptimeMillis() >= deadline - SNAPSHOT_WAIT_MS) {
                     finish(CatalogFetchOutcome.Skipped(
                         "页面已加载，但等待 ${SESSION_PORT_WAIT_MS / 1000} 秒后仍未建立目录内容脚本原生消息通道",
                         diagnosticStage = "content_bridge",
@@ -149,7 +153,25 @@ internal class GeckoRenderedPageFetcher(
                             html.toByteArray(Charsets.UTF_8).size > MAX_RENDERED_BODY_BYTES -> finish(
                                 CatalogFetchOutcome.Rejected("动态渲染页面超过安全读取大小")
                             )
-                            else -> finish(CatalogFetchOutcome.Page(null, finalUrl, html))
+                            else -> {
+                                // JS-rendered cards can arrive after page-stop;
+                                // wait for a stable ready signature (upstream
+                                // polls DOM readiness) instead of one snapshot.
+                                val signature = UnifiedCatalogSearch
+                                    .catalogSnapshotSignature(site, html, finalUrl)
+                                val stable = signature != null && signature == previousSignature
+                                previousSignature = signature
+                                if (signature == "blocked" || stable ||
+                                    SystemClock.uptimeMillis() >= deadline
+                                ) {
+                                    finish(CatalogFetchOutcome.Page(null, finalUrl, html))
+                                } else {
+                                    mainHandler.postDelayed(
+                                        { requestSnapshotWhenPortReady(deadline) },
+                                        SNAPSHOT_POLL_MS
+                                    )
+                                }
+                            }
                         }
                     },
                     { error ->
@@ -196,7 +218,7 @@ internal class GeckoRenderedPageFetcher(
                         {
                             if (!finished.get()) {
                                 requestSnapshotWhenPortReady(
-                                    SystemClock.uptimeMillis() + SESSION_PORT_WAIT_MS
+                                    SystemClock.uptimeMillis() + SESSION_PORT_WAIT_MS + SNAPSHOT_WAIT_MS
                                 )
                             }
                         },
@@ -244,9 +266,11 @@ internal class GeckoRenderedPageFetcher(
         const val MAX_CONCURRENT_RENDERERS = 2
         const val MAX_RENDERED_HTML_CHARS = 2_000_000
         const val MAX_RENDERED_BODY_BYTES = 2 * 1024 * 1024
-        const val RENDER_TIMEOUT_MS = 15_000L
+        const val RENDER_TIMEOUT_MS = 25_000L
         const val DOM_SETTLE_DELAY_MS = 1_000L
         const val SESSION_PORT_WAIT_MS = 8_000L
+        const val SNAPSHOT_WAIT_MS = 8_000L
+        const val SNAPSHOT_POLL_MS = 500L
         const val SESSION_PORT_RETRY_MS = 100L
         val renderSlots = Semaphore(MAX_CONCURRENT_RENDERERS)
     }

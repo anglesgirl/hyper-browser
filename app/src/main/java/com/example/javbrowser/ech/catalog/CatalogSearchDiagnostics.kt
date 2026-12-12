@@ -401,6 +401,12 @@ internal class CatalogSiteDiagnosticTrace(
 ) {
     private val fetches = JSONArray()
     private val parses = JSONArray()
+    private val diagnosticCodes = mutableListOf<String>()
+    private val diagnosticStages = mutableListOf<String>()
+    private val parseOutcomes = mutableListOf<String>()
+    private var sawNetworkReset = false
+    private var sawNetworkFailure = false
+    private var sawDeadline = false
 
     fun recordFetch(
         phase: String,
@@ -429,8 +435,18 @@ internal class CatalogSiteDiagnosticTrace(
                 observation = transportObservation,
                 redirectCount = redirectCount
             ))
-        diagnosticStage?.let { event.put("diagnosticStage", it) }
-        diagnosticCode?.let { event.put("diagnosticCode", it) }
+        diagnosticStage?.let { event.put("diagnosticStage", it); diagnosticStages += it }
+        diagnosticCode?.let { event.put("diagnosticCode", it); diagnosticCodes += it }
+        if (outcome == "deadline") sawDeadline = true
+        error?.let { failure ->
+            val chain = generateSequence(failure as Throwable?) { it.cause?.takeUnless { c -> c === it } }
+            chain.filterIsInstance<WebRequestError>().firstOrNull()?.let { geckoError ->
+                if (geckoError.category == WebRequestError.ERROR_CATEGORY_NETWORK) {
+                    sawNetworkFailure = true
+                    if (geckoError.code == WebRequestError.ERROR_NET_RESET) sawNetworkReset = true
+                }
+            }
+        }
         finalUrl?.let { event.put("finalUrl", redactCatalogUrl(it, query)) }
         statusCode?.let { event.put("httpStatus", it) }
         contentType?.let { event.put("contentType", it.take(120)) }
@@ -446,6 +462,29 @@ internal class CatalogSiteDiagnosticTrace(
 
     fun recordParse(details: JSONObject) {
         parses.put(details)
+        details.optString("outcome").takeIf(String::isNotBlank)?.let { parseOutcomes += it }
+    }
+
+    /**
+     * One bounded class per site so verification, bridge, network and parser
+     * outcomes are never conflated. Derived only from recorded stage/outcome
+     * codes; contains no page text, search term or URL.
+     */
+    private fun failureClass(status: String): String = when {
+        status == "results" -> "results"
+        status == "empty" -> "explicitly_empty"
+        "verification_required" in parseOutcomes -> "verification_required"
+        "login_required" in parseOutcomes -> "login_required"
+        diagnosticStages.any { it == "content_bridge" || it == "extension_initialization" } ||
+            diagnosticCodes.any { it.startsWith("catalog_") } -> "content_bridge"
+        sawDeadline -> "deadline"
+        sawNetworkReset -> "network_reset"
+        parseOutcomes.any { it == "http_rate_limited" || it == "http_error" } -> "http_error"
+        sawNetworkFailure -> "network_failure"
+        parseOutcomes.any { it == "unrecognized" } -> "unrecognized_structure"
+        status == "action" -> "action_required"
+        status == "failed" -> "failed"
+        else -> "unknown"
     }
 
     fun finish(status: String, effectiveHost: String = site.currentHost): JSONObject = JSONObject()
@@ -454,6 +493,7 @@ internal class CatalogSiteDiagnosticTrace(
         .put("host", effectiveHost)
         .put("searchUrl", redactCatalogUrl(searchUrl, query))
         .put("finalStatus", status)
+        .put("failureClass", failureClass(status))
         .put("cloudflareTraceProbe", catalogCloudflareTraceProbeState(
             "not_tested", effectiveHost, false,
             "用户尚未启动此站点的单独 Cloudflare trace 测试；搜索过程中不会自动请求。"
@@ -593,6 +633,23 @@ internal fun catalogPageStructureSummary(
     val resultLikeCardAncestors = resultLikeAnchors.flatMap { anchor ->
         anchor.parents().filter { parent -> parent.classNames().any(catalogCardClassTokenSet::contains) }
     }.toSet()
+    val routeWordAllowlist = setOf(
+        "video", "videos", "watch", "en", "zh", "ja", "post", "w", "v", "s", "play",
+        "detail", "search", "category", "movie", "movies", "tag", "tags"
+    )
+    fun routeShape(path: String): String = "/" + path.split('/').filter(String::isNotBlank)
+        .map { segment ->
+            when {
+                segment.lowercase(Locale.ROOT) in routeWordAllowlist -> segment.lowercase(Locale.ROOT)
+                segment.all(Char::isDigit) -> ":id"
+                segment.contains("_content") -> ":content"
+                else -> ":slug"
+            }
+        }.joinToString("/")
+    val routeShapes = allowedAnchorPaths
+        .map { (_, path) -> routeShape(path) }
+        .groupingBy { it }.eachCount().entries
+        .sortedByDescending { it.value }.take(6)
     val images = scanned.filter { it.normalName() == "img" }
     val resultLikeImageCount = images.count { image ->
         image.parents().any { parent -> parent in resultLikeAnchorSet || parent in resultLikeCardAncestors }
@@ -620,6 +677,11 @@ internal fun catalogPageStructureSummary(
             .put("allowlistedHttps", count(allowedAnchorPaths.size))
             .put("siteDetailPathMatches", count(siteDetailAnchors.size))
             .put("resultLikePathMatches", count(resultLikeAnchors.size)))
+        .put("routeShapes", JSONArray().apply {
+            routeShapes.forEach { (shape, shapeCount) ->
+                put(JSONObject().put("shape", shape).put("count", count(shapeCount)))
+            }
+        })
         .put("images", JSONObject()
             .put("total", count(images.size))
             .put("withSourceAttribute", count(images.count {
