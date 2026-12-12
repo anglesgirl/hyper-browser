@@ -181,6 +181,8 @@ class CatalogSearchDiagnosticsTest {
 
         assertEquals("reported_partial", session.getString("status"))
         assertTrue(session.getBoolean("requestSent"))
+        assertEquals("private_browsing_session", session.getString("sessionMode"))
+        assertTrue(session.getString("source").contains("private GeckoSession"))
         assertTrue(session.isNull("httpStatus"))
         assertFalse(session.getBoolean("responseHeadersAvailable"))
         assertEquals("missav.ws", fields.getString("h"))

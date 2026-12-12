@@ -100,7 +100,7 @@ jobs:
           grep -F 'GeckoSessionCloudflareTraceFetcher(context.applicationContext, runtime)' "$search"
           grep -F 'targetUrl = "https://$targetHost/cdn-cgi/trace"' "$search"
           grep -F 'fetchCloudflareTrace(targetHost, targetUrl, GeckoWebExecutor(runtime))' "$search"
-          grep -F '.usePrivateMode(false)' "$trace_fetcher"
+          grep -F '.usePrivateMode(true)' "$trace_fetcher"
           grep -F 'site.allows(targetUrl)' "$trace_fetcher"
           grep -F 'HyperBridge.isCatalogRendererHostAllowed(targetUrl)' "$trace_fetcher"
           grep -F 'sameTraceEndpoint(currentAllowedUrl!!, finalUrl)' "$trace_fetcher"

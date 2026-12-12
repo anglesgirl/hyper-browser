@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
- * Manual, one-shot trace-page navigation in an ordinary (non-private) GeckoSession.
+ * Manual, one-shot trace-page navigation in a private GeckoSession, matching catalog search.
  * The bundled catalog content script returns only bounded text, and is already limited
  * to this app's exact HTTPS catalog-host allowlist.
  */
@@ -66,7 +66,7 @@ internal class GeckoSessionCloudflareTraceFetcher(
         var currentAllowedUrl: String? = null
         val session = GeckoSession(
             GeckoSessionSettings.Builder()
-                .usePrivateMode(false)
+                .usePrivateMode(true)
                 .allowJavascript(true)
                 .build()
         )
@@ -145,7 +145,7 @@ internal class GeckoSessionCloudflareTraceFetcher(
                                     secure = secureConnection,
                                     body = body
                                 ).apply {
-                                    put("sessionMode", "regular_non_private_shared_profile")
+                                    put("sessionMode", "private_browsing_session")
                                     put("contentReadMethod", "allowlisted catalog WebExtension content script")
                                     put("httpStatus", JSONObject.NULL)
                                     put("responseHeadersAvailable", false)
