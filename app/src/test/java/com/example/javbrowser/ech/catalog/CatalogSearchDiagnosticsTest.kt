@@ -1,6 +1,7 @@
 package com.example.javbrowser.ech.catalog
 
 import kotlinx.coroutines.runBlocking
+import org.jsoup.Jsoup
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,6 +21,8 @@ class CatalogSearchDiagnosticsTest {
             CatalogPageFetcher { site, url ->
                 val body = if (site.id == "avple") {
                     "<div class='video-item'><a href='$resultPath'><span class='title'>$resultTitle</span></a></div>"
+                } else if (site.id == "jable") {
+                    "<main><div class='no-results'>No results found</div></main>"
                 } else {
                     "<html><body><main>no recognized cards</main></body></html>"
                 }
@@ -56,6 +59,14 @@ class CatalogSearchDiagnosticsTest {
         val traceProbe = avple.getJSONObject("cloudflareTraceProbe")
         val fetch = avple.getJSONArray("fetches").getJSONObject(0)
         val parse = avple.getJSONArray("parses").getJSONObject(0)
+        val missav = (0 until sites.length())
+            .map { sites.getJSONObject(it) }
+            .first { it.getString("siteId") == "missav" }
+        val unrecognizedParse = missav.getJSONArray("parses").getJSONObject(0)
+        val jable = (0 until sites.length())
+            .map { sites.getJSONObject(it) }
+            .first { it.getString("siteId") == "jable" }
+        val emptyParse = jable.getJSONArray("parses").getJSONObject(0)
 
         assertEquals("not_tested", traceProbe.getString("status"))
         assertEquals(false, traceProbe.getBoolean("requestSent"))
@@ -76,9 +87,105 @@ class CatalogSearchDiagnosticsTest {
         assertEquals(1, parse.getInt("candidateCardCount"))
         assertEquals(1, parse.getInt("validDetailLinkCount"))
         assertEquals(1, parse.getInt("recognizedCardCount"))
+        assertFalse(parse.has("pageStructure"))
+        assertEquals("unrecognized", unrecognizedParse.getString("outcome"))
+        assertTrue(unrecognizedParse.has("pageStructure"))
+        assertEquals("explicitly_empty", emptyParse.getString("outcome"))
+        assertFalse(emptyParse.has("pageStructure"))
+        assertTrue(unrecognizedParse.getJSONObject("pageStructure").getInt("elementsScanned") > 0)
         assertFalse(reportText.contains(resultTitle))
         assertFalse(reportText.contains(resultPath))
         assertFalse(reportText.contains("<div"))
+        assertFalse(reportText.contains("no recognized cards"))
+
+        assertTrue(CatalogDiagnosticStore.attachCloudflareTraceProbe(
+            runId,
+            "missav",
+            JSONObject().put("futureField", JSONObject()
+                .put("nestedQuery", query)
+                .put("array", org.json.JSONArray().put(query)))
+        ))
+        val reportWithLateField = CatalogDiagnosticStore.get(runId)!!
+        assertFalse(reportWithLateField.contains(query))
+        val savedMissav = (0 until JSONObject(reportWithLateField).getJSONArray("sites").length())
+            .map { JSONObject(reportWithLateField).getJSONArray("sites").getJSONObject(it) }
+            .first { it.getString("siteId") == "missav" }
+        val lateField = savedMissav.getJSONObject("cloudflareTraceProbe").getJSONObject("futureField")
+        assertEquals("{query}", lateField.getString("nestedQuery"))
+        assertEquals("{query}", lateField.getJSONArray("array").getString(0))
+    }
+
+    @Test
+    fun storedReportRedactsRawAndNormalizedSearchTerms() = runBlocking {
+        val rawQuery = "FC2 PPV 12345"
+        val normalizedQuery = "FC2-PPV-12345"
+        val response = UnifiedCatalogSearch.search(
+            rawQuery,
+            CatalogPageFetcher { _, url ->
+                CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+            }
+        )
+        val reportText = CatalogDiagnosticStore.get(response.getString("diagnosticRunId"))!!
+
+        assertFalse(reportText.contains(rawQuery))
+        assertFalse(reportText.contains(normalizedQuery))
+        assertTrue(reportText.contains("{query}"))
+    }
+
+    @Test
+    fun structureSummaryUsesAllowlistedCountsAndStopsAtTheElementLimit() {
+        val site = UnifiedCatalogSearch.sites.first { it.id == "avple" }
+        val query = "private query phrase"
+        val document = Jsoup.parse(
+            """
+                <main>
+                  <div class="video-item card private query phrase">
+                    <a href="https://avple.tv/video/private-query-slug">
+                      <span>private query phrase page title copy</span>
+                      <img src="https://avple.tv/covers/private-query-slug.jpg">
+                    </a>
+                  </div>
+                  <a href="https://evil.example/video/blocked">private query phrase external link</a>
+                  <img src="/private-query-image.jpg">
+                </main>
+            """.trimIndent(),
+            "https://avple.tv/search"
+        )
+
+        val summary = catalogPageStructureSummary(site, site, document)
+        val tagCounts = summary.getJSONArray("tagCounts")
+        val classCounts = summary.getJSONArray("classTokenCounts")
+        fun taggedCount(name: String) = (0 until tagCounts.length())
+            .map { tagCounts.getJSONObject(it) }
+            .first { it.getString("tag") == name }
+            .getInt("count")
+        fun classCount(name: String) = (0 until classCounts.length())
+            .map { classCounts.getJSONObject(it) }
+            .first { it.getString("token") == name }
+            .getInt("count")
+
+        assertEquals(1, taggedCount("div"))
+        assertEquals(2, taggedCount("a"))
+        assertEquals(1, classCount("video-item"))
+        assertEquals(1, classCount("card"))
+        assertEquals(1, summary.getInt("cardLikeContainerCount"))
+        assertEquals(1, summary.getJSONObject("anchors").getInt("allowlistedHttps"))
+        assertEquals(1, summary.getJSONObject("anchors").getInt("siteDetailPathMatches"))
+        assertEquals(1, summary.getJSONObject("anchors").getInt("resultLikePathMatches"))
+        assertEquals(2, summary.getJSONObject("images").getInt("total"))
+        assertEquals(1, summary.getJSONObject("images").getInt("insideResultLikeRegion"))
+        val serialized = summary.toString()
+        assertFalse(serialized.contains(query))
+        assertFalse(serialized.contains("private-query-slug"))
+        assertFalse(serialized.contains("private-query-image"))
+        assertFalse(serialized.contains("page title copy"))
+        assertFalse(serialized.contains("avple.tv"))
+        assertFalse(serialized.contains("evil.example"))
+
+        val largeDocument = Jsoup.parse("<main>${"<div></div>".repeat(20_050)}</main>", "https://avple.tv/")
+        val capped = catalogPageStructureSummary(site, site, largeDocument)
+        assertEquals(20_000, capped.getInt("elementsScanned"))
+        assertTrue(capped.getBoolean("scanCapped"))
     }
 
     @Test

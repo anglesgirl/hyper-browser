@@ -138,7 +138,11 @@ internal sealed interface CatalogFetchOutcome {
         val transportObservation: CatalogTransportObservation = CatalogTransportObservation()
     ) : CatalogFetchOutcome
     data class Rejected(val message: String, val error: Throwable? = null) : CatalogFetchOutcome
-    data class Skipped(val message: String) : CatalogFetchOutcome
+    data class Skipped(
+        val message: String,
+        val diagnosticStage: String? = null,
+        val diagnosticCode: String? = null
+    ) : CatalogFetchOutcome
     data class TimedOut(val message: String) : CatalogFetchOutcome
 }
 
@@ -473,7 +477,7 @@ object UnifiedCatalogSearch {
                 .put("sites", JSONArray().apply {
                     results.forEach { result -> put(result.diagnostics ?: JSONObject()) }
                 })
-            CatalogDiagnosticStore.save(runId, diagnosticReport.toString(2))
+            CatalogDiagnosticStore.save(runId, diagnosticReport.toString(2), listOf(input, term))
             JSONObject()
                 .put("query", input)
                 .put("normalizedQuery", term)
@@ -601,7 +605,9 @@ object UnifiedCatalogSearch {
                     redirectCount = (outcome as? CatalogFetchOutcome.Page)?.redirectCount ?: 0,
                     message = outcome.diagnosticMessage(),
                     error = (outcome as? CatalogFetchOutcome.Rejected)?.error,
-                    transportObservation = (outcome as? CatalogFetchOutcome.Page)?.transportObservation
+                    transportObservation = (outcome as? CatalogFetchOutcome.Page)?.transportObservation,
+                    diagnosticStage = (outcome as? CatalogFetchOutcome.Skipped)?.diagnosticStage,
+                    diagnosticCode = (outcome as? CatalogFetchOutcome.Skipped)?.diagnosticCode
                 )
             }
         } catch (error: CancellationException) {
@@ -643,7 +649,8 @@ object UnifiedCatalogSearch {
             challengeDetected: Boolean = false,
             loginDetected: Boolean = false,
             parserErrorType: String? = null,
-            itemFieldCounts: JSONObject? = null
+            itemFieldCounts: JSONObject? = null,
+            pageStructure: JSONObject? = null
         ) {
             trace.recordParse(JSONObject()
                 .put("phase", phase)
@@ -666,6 +673,7 @@ object UnifiedCatalogSearch {
                 .apply {
                     parserErrorType?.let { put("parserErrorType", it) }
                     itemFieldCounts?.let { put("itemFieldCounts", it) }
+                    pageStructure?.let { put("pageStructure", it) }
                 })
         }
 
@@ -767,7 +775,10 @@ object UnifiedCatalogSearch {
                 validDetailLinkCount = validDetailLinkCount,
                 recognizedCardCount = items.size,
                 emptyMarkerCount = emptyMarkerCount,
-                itemFieldCounts = itemFieldCounts
+                itemFieldCounts = itemFieldCounts,
+                pageStructure = if (parseOutcome == "unrecognized") {
+                    catalogPageStructureSummary(site, pageSite, document)
+                } else null
             )
             return when {
                 items.isNotEmpty() -> result("results", "${phase}页面识别到 ${items.size} 条首屏结果", items)
@@ -824,7 +835,9 @@ object UnifiedCatalogSearch {
                 redirectCount = (outcome as? CatalogFetchOutcome.Page)?.redirectCount ?: 0,
                 message = outcome.diagnosticMessage(),
                 error = (outcome as? CatalogFetchOutcome.Rejected)?.error,
-                transportObservation = (outcome as? CatalogFetchOutcome.Page)?.transportObservation
+                transportObservation = (outcome as? CatalogFetchOutcome.Page)?.transportObservation,
+                diagnosticStage = (outcome as? CatalogFetchOutcome.Skipped)?.diagnosticStage,
+                diagnosticCode = (outcome as? CatalogFetchOutcome.Skipped)?.diagnosticCode
             )
             return outcome
         }

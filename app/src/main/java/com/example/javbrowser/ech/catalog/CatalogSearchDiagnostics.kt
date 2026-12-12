@@ -3,6 +3,8 @@ package com.example.javbrowser.ech.catalog
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 import org.mozilla.geckoview.WebRequestError
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -15,16 +17,22 @@ private val catalogTextUrlPattern = Regex("""(?i)https?://[^\s<>"']+""")
 internal object CatalogDiagnosticStore {
     private const val MAX_REPORTS = 4
     private val reports = LinkedHashMap<String, String>()
+    private val reportQueries = LinkedHashMap<String, List<String>>()
 
-    fun save(runId: String, report: String) {
+    fun save(runId: String, report: String, queries: List<String>) {
+        val redactionQueries = queries.distinct().filter(String::isNotBlank)
+        val safeReport = redactCatalogDiagnosticJson(JSONObject(report), redactionQueries).toString(2)
         synchronized(reports) {
             reports.remove(runId)
-            reports[runId] = report
+            reportQueries.remove(runId)
+            reports[runId] = safeReport
+            reportQueries[runId] = redactionQueries
             while (reports.size > MAX_REPORTS) {
                 val oldest = reports.entries.iterator()
                 if (!oldest.hasNext()) break
-                oldest.next()
+                val oldestKey = oldest.next().key
                 oldest.remove()
+                reportQueries.remove(oldestKey)
             }
         }
     }
@@ -42,27 +50,30 @@ internal object CatalogDiagnosticStore {
     }
 
     fun attachCloudflareTraceProbe(runId: String, siteId: String, probe: JSONObject): Boolean = synchronized(reports) {
+        val queries = reportQueries[runId].orEmpty()
         val report = reports[runId]?.let { JSONObject(it) } ?: return@synchronized false
         val sites = report.optJSONArray("sites") ?: return@synchronized false
         val site = (0 until sites.length())
             .mapNotNull(sites::optJSONObject)
             .firstOrNull { it.optString("siteId") == siteId }
             ?: return@synchronized false
-        site.put("cloudflareTraceProbe", probe)
+        site.put("cloudflareTraceProbe", redactCatalogDiagnosticJson(probe, queries))
         reports[runId] = report.toString(2)
         true
     }
 
     fun attachCloudflareTraceComparison(runId: String, siteId: String, comparison: JSONObject): Boolean = synchronized(reports) {
+        val queries = reportQueries[runId].orEmpty()
         val report = reports[runId]?.let { JSONObject(it) } ?: return@synchronized false
         val sites = report.optJSONArray("sites") ?: return@synchronized false
         val site = (0 until sites.length())
             .mapNotNull(sites::optJSONObject)
             .firstOrNull { it.optString("siteId") == siteId }
             ?: return@synchronized false
-        site.put("cloudflareTraceComparison", comparison)
-        comparison.optJSONObject("geckoSession")?.let { site.put("cloudflareTraceSessionProbe", it) }
-        comparison.optJSONObject("geckoWebExecutor")?.let { site.put("cloudflareTraceProbe", it) }
+        val safeComparison = redactCatalogDiagnosticJson(comparison, queries)
+        site.put("cloudflareTraceComparison", safeComparison)
+        safeComparison.optJSONObject("geckoSession")?.let { site.put("cloudflareTraceSessionProbe", it) }
+        safeComparison.optJSONObject("geckoWebExecutor")?.let { site.put("cloudflareTraceProbe", it) }
         reports[runId] = report.toString(2)
         true
     }
@@ -403,7 +414,9 @@ internal class CatalogSiteDiagnosticTrace(
         redirectCount: Int = 0,
         message: String? = null,
         error: Throwable? = null,
-        transportObservation: CatalogTransportObservation? = null
+        transportObservation: CatalogTransportObservation? = null,
+        diagnosticStage: String? = null,
+        diagnosticCode: String? = null
     ) {
         val event = JSONObject()
             .put("phase", phase)
@@ -416,6 +429,8 @@ internal class CatalogSiteDiagnosticTrace(
                 observation = transportObservation,
                 redirectCount = redirectCount
             ))
+        diagnosticStage?.let { event.put("diagnosticStage", it) }
+        diagnosticCode?.let { event.put("diagnosticCode", it) }
         finalUrl?.let { event.put("finalUrl", redactCatalogUrl(it, query)) }
         statusCode?.let { event.put("httpStatus", it) }
         contentType?.let { event.put("contentType", it.take(120)) }
@@ -516,6 +531,124 @@ internal fun catalogErrorDetails(error: Throwable, query: String): JSONObject {
             .put("geckoErrorCategoryName", category)
     }
     return details
+}
+
+private const val CATALOG_STRUCTURE_SCAN_LIMIT = 20_000
+private data class CatalogStructureTraversalFrame(val element: Element, var nextChildIndex: Int = 0)
+private val catalogStructureTags = listOf(
+    "a", "article", "div", "figure", "form", "iframe", "img", "li", "main", "section", "span", "ul", "video"
+)
+private val catalogCardClassTokens = listOf(
+    "video-item", "video", "thumbnail", "video-img-box", "content-row", "content-info", "videoBox",
+    "mgn-item", "movie-card-link", "post", "group", "item", "card", "video-card", "result",
+    "results", "search-result", "search-results", "search-empty", "no-results", "no-result", "video-list"
+)
+private val catalogCardClassTokenSet = catalogCardClassTokens.toSet()
+private val catalogGenericResultPaths = listOf(
+    Regex("""/(?:w|video|videos|v|s|movie|movies)/[^/?#]+/?$""", RegexOption.IGNORE_CASE),
+    Regex("""/[a-z0-9_-]+_content/[0-9]+/[^/?#]+\.html/?$""", RegexOption.IGNORE_CASE),
+    Regex("""/(?:zh/|en/|ja/)?[0-9]+\.html/?$""", RegexOption.IGNORE_CASE),
+    Regex("""/movie/detail/[a-f0-9-]+\.html/?$""", RegexOption.IGNORE_CASE)
+)
+
+/** Emits only bounded counts from fixed tag/class allowlists; never page text or attribute values. */
+internal fun catalogPageStructureSummary(
+    site: CatalogSearchSite,
+    pageSite: CatalogSearchSite,
+    document: Document
+): JSONObject {
+    val scanned = ArrayList<Element>(CATALOG_STRUCTURE_SCAN_LIMIT)
+    val traversal = java.util.ArrayDeque<CatalogStructureTraversalFrame>()
+    scanned.add(document)
+    traversal.addLast(CatalogStructureTraversalFrame(document))
+    var hasMoreElements = false
+    while (traversal.isNotEmpty()) {
+        val frame = traversal.peekLast()
+        if (frame.nextChildIndex >= frame.element.childrenSize()) {
+            traversal.removeLast()
+            continue
+        }
+        if (scanned.size >= CATALOG_STRUCTURE_SCAN_LIMIT) {
+            hasMoreElements = true
+            break
+        }
+        val child = frame.element.child(frame.nextChildIndex++)
+        scanned.add(child)
+        traversal.addLast(CatalogStructureTraversalFrame(child))
+    }
+    fun count(value: Int) = value.coerceAtMost(CATALOG_STRUCTURE_SCAN_LIMIT)
+
+    val anchors = scanned.filter { it.normalName() == "a" && it.hasAttr("href") }
+    fun allowlistedPath(anchor: Element): String? {
+        val target = anchor.absUrl("href")
+        val parsed = target.toHttpUrlOrNull()?.takeIf { pageSite.allows(target) } ?: return null
+        return parsed.encodedPath
+    }
+    val allowedAnchorPaths = anchors.mapNotNull { anchor -> allowlistedPath(anchor)?.let { anchor to it } }
+    val siteDetailAnchors = allowedAnchorPaths.filter { (_, path) -> site.detailPath.matches(path) }
+    val resultLikeAnchors = allowedAnchorPaths.filter { (_, path) ->
+        site.detailPath.matches(path) || catalogGenericResultPaths.any { it.matches(path) }
+    }.map { it.first }
+    val resultLikeAnchorSet = resultLikeAnchors.toSet()
+    val resultLikeCardAncestors = resultLikeAnchors.flatMap { anchor ->
+        anchor.parents().filter { parent -> parent.classNames().any(catalogCardClassTokenSet::contains) }
+    }.toSet()
+    val images = scanned.filter { it.normalName() == "img" }
+    val resultLikeImageCount = images.count { image ->
+        image.parents().any { parent -> parent in resultLikeAnchorSet || parent in resultLikeCardAncestors }
+    }
+
+    return JSONObject()
+        .put("summaryVersion", 1)
+        .put("elementsScanned", scanned.size)
+        .put("scanCapped", hasMoreElements)
+        .put("tagCounts", JSONArray().apply {
+            catalogStructureTags.forEach { tag ->
+                put(JSONObject().put("tag", tag).put("count", count(scanned.count { it.normalName() == tag })))
+            }
+        })
+        .put("cardLikeContainerCount", count(scanned.count {
+            it.classNames().any(catalogCardClassTokenSet::contains)
+        }))
+        .put("classTokenCounts", JSONArray().apply {
+            catalogCardClassTokens.forEach { token ->
+                put(JSONObject().put("token", token).put("count", count(scanned.count { token in it.classNames() })))
+            }
+        })
+        .put("anchors", JSONObject()
+            .put("withHref", count(anchors.size))
+            .put("allowlistedHttps", count(allowedAnchorPaths.size))
+            .put("siteDetailPathMatches", count(siteDetailAnchors.size))
+            .put("resultLikePathMatches", count(resultLikeAnchors.size)))
+        .put("images", JSONObject()
+            .put("total", count(images.size))
+            .put("withSourceAttribute", count(images.count {
+                it.hasAttr("src") || it.hasAttr("data-src") || it.hasAttr("data-original") || it.hasAttr("data-lazy-src")
+            }))
+            .put("insideResultLikeRegion", count(resultLikeImageCount)))
+}
+
+/** Recursively sanitizes every diagnostic string value, including fields added in later schema revisions. */
+internal fun redactCatalogDiagnosticJson(value: JSONObject, query: String): JSONObject =
+    redactCatalogDiagnosticJson(value, listOf(query))
+
+internal fun redactCatalogDiagnosticJson(value: JSONObject, queries: List<String>): JSONObject =
+    redactCatalogDiagnosticValue(value, queries) as JSONObject
+
+private fun redactCatalogDiagnosticValue(value: Any?, queries: List<String>): Any? = when (value) {
+    is JSONObject -> JSONObject().apply {
+        // Keys are app-defined schema names; all user/page-derived strings are values and are scrubbed here.
+        val keys = value.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            put(key, redactCatalogDiagnosticValue(value.opt(key), queries))
+        }
+    }
+    is JSONArray -> JSONArray().apply {
+        for (index in 0 until value.length()) put(redactCatalogDiagnosticValue(value.opt(index), queries))
+    }
+    is String -> queries.fold(value) { text, query -> redactCatalogText(text, query) }
+    else -> value
 }
 
 private fun encodedQueryVariants(query: String): List<String> {

@@ -774,4 +774,50 @@ class UnifiedCatalogSearchTest {
         assertEquals("empty", pigAv.getString("status"))
         assertFalse("pigav" in renderedSites)
     }
+
+    @Test
+    fun contentBridgeTimeoutStaysUnknownAndRecordsStageWithoutParseRecord() = runBlocking {
+        val query = "bridge private query"
+        val response = UnifiedCatalogSearch.search(
+            query,
+            CatalogPageFetcher { site, url ->
+                if (site.id == "avjoy") {
+                    CatalogFetchOutcome.Page(200, url, "<html><body><main>shell</main></body></html>")
+                } else {
+                    CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+                }
+            },
+            CatalogPageFetcher { site, url ->
+                if (site.id == "avjoy") {
+                    CatalogFetchOutcome.Skipped(
+                        "页面已加载，但内容脚本端口超时",
+                        diagnosticStage = "content_bridge",
+                        diagnosticCode = "catalog_port_timeout"
+                    )
+                } else {
+                    CatalogFetchOutcome.Page(null, url, "<div class='no-results'>No results found</div>")
+                }
+            }
+        )
+
+        val avjoyResult = (0 until response.getJSONArray("results").length())
+            .map { response.getJSONArray("results").getJSONObject(it) }
+            .first { it.getString("id") == "avjoy" }
+        assertEquals("unknown", avjoyResult.getString("status"))
+
+        val reportText = CatalogDiagnosticStore.get(response.getString("diagnosticRunId"))!!
+        assertFalse(reportText.contains(query))
+        val report = org.json.JSONObject(reportText)
+        val avjoyDiagnostics = (0 until report.getJSONArray("sites").length())
+            .map { report.getJSONArray("sites").getJSONObject(it) }
+            .first { it.getString("siteId") == "avjoy" }
+        val renderedFetch = (0 until avjoyDiagnostics.getJSONArray("fetches").length())
+            .map { avjoyDiagnostics.getJSONArray("fetches").getJSONObject(it) }
+            .first { it.getString("phase") == "rendered" }
+
+        assertEquals("skipped", renderedFetch.getString("outcome"))
+        assertEquals("content_bridge", renderedFetch.getString("diagnosticStage"))
+        assertEquals("catalog_port_timeout", renderedFetch.getString("diagnosticCode"))
+        assertEquals(0, avjoyDiagnostics.getJSONArray("parses").length())
+    }
 }
