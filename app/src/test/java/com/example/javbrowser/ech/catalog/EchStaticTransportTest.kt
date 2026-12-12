@@ -144,7 +144,8 @@ class EchStaticTransportTest {
         // TrustManagerFactory lookup returned Conscrypt's own manager,
         // whose hostname-aware check NPE'd on a null
         // x509TrustManagerExtension for every static fetch.
-        ConscryptEch.ensureProvider()
+        // No ensureProvider(): unit tests run on the JVM without the
+        // Conscrypt native library. Selection itself must skip Conscrypt.
         val manager = ConscryptEch.systemTrustManager()
         assertTrue(ConscryptEch.isPlatformTrustManager(manager))
     }

@@ -206,7 +206,7 @@ object ConscryptEch {
                 // (e.g. Conscrypt TM's null x509TrustManagerExtension) must
                 // not kill every handshake: fall back to the chain check.
                 // Certificate failures above still fail closed.
-                Log.w(TAG, "hostname-aware trust check unavailable: ${cause.javaClass.simpleName}")
+                runCatching { Log.w(TAG, "hostname-aware trust check unavailable: ${cause.javaClass.simpleName}") }
                 delegate.checkServerTrusted(chain, authType)
             }
         }
