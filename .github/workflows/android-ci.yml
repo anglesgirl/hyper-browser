@@ -123,12 +123,12 @@ jobs:
           grep -F 'site.allows(request.uri)' "$renderer"
           grep -F 'HyperBridge.ensureCatalogInstalled(' "$renderer"
           grep -F 'HyperBridge.isCatalogSessionPortReady(session)' "$renderer"
-          grep -F 'SESSION_PORT_WAIT_MS = 5_000L' "$renderer"
+          grep -F 'SESSION_PORT_WAIT_MS = 8_000L' "$renderer"
           grep -F 'continuation.invokeOnCancellation' "$renderer"
           grep -F 'site.redirectAlias(destination)' "$search"
           grep -F 'matchesKnownSiteIdentity(site.id, identity)' "$search"
           grep -F 'candidate.onDisconnect?.addListener' "$catalog_script"
-          grep -F 'MAX_CONNECT_ATTEMPTS = 7' "$catalog_script"
+          grep -F 'MAX_CONNECT_ATTEMPTS = 10' "$catalog_script"
           grep -F 'setAllowedInPrivateBrowsing(installed, true)' "$bridge"
           grep -F 'CATALOG_ALLOWED_HOSTS' "$bridge"
           grep -F 'session in catalogBridgeSessions' "$bridge"
@@ -149,6 +149,12 @@ jobs:
           from urllib.parse import urlsplit
 
           manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          bundled_dir = Path("app/src/main/assets/catalog-rendered")
+          public_dir = Path("internal-pages/public/catalog-rendered")
+          for filename in ("manifest.json", "catalog-rendered-content.js"):
+              assert (bundled_dir / filename).read_bytes() == (public_dir / filename).read_bytes(), (
+                  f"Catalog renderer copies differ: {filename}"
+              )
           assert manifest["browser_specific_settings"]["gecko"]["id"] == "javbrowser-catalog-rendered@anglesgirl.com"
           assert "nativeMessagingFromContent" in manifest["permissions"]
           assert "<all_urls>" not in manifest["permissions"]
@@ -173,6 +179,7 @@ jobs:
               return hosts
           assert normalized_hosts(origins) == normalized_hosts(matches)
           assert manifest["content_scripts"][0]["js"] == ["catalog-rendered-content.js"]
+          assert manifest["content_scripts"][0]["run_at"] == "document_start"
           PY
           grep -F 'GeckoEchPolicy.preferences(settings.echEnabled)' "$runtime"
           grep -F 'getTrustedRecusiveResolverMode()' "$search"
@@ -239,6 +246,13 @@ jobs:
               assert catalog_manifest_path in archive.namelist(), "APK is missing its catalog extension manifest"
               assert catalog_script_path in archive.namelist(), "APK is missing its catalog content script"
               catalog_manifest = json.loads(archive.read(catalog_manifest_path))
+              assert catalog_manifest["content_scripts"][0]["run_at"] == "document_start"
+              assert archive.read(catalog_manifest_path) == Path(
+                  "app/src/main/assets/catalog-rendered/manifest.json"
+              ).read_bytes()
+              assert archive.read(catalog_script_path) == Path(
+                  "app/src/main/assets/catalog-rendered/catalog-rendered-content.js"
+              ).read_bytes()
               assert catalog_manifest["browser_specific_settings"]["gecko"]["id"] == "javbrowser-catalog-rendered@anglesgirl.com"
               assert "<all_urls>" not in catalog_manifest["permissions"]
               catalog_origins = [item for item in catalog_manifest["permissions"] if item.startswith("https://")]

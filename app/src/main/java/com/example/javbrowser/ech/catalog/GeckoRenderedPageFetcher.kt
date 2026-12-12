@@ -232,7 +232,7 @@ internal class GeckoRenderedPageFetcher(
         const val MAX_RENDERED_BODY_BYTES = 2 * 1024 * 1024
         const val RENDER_TIMEOUT_MS = 15_000L
         const val DOM_SETTLE_DELAY_MS = 1_000L
-        const val SESSION_PORT_WAIT_MS = 5_000L
+        const val SESSION_PORT_WAIT_MS = 8_000L
         const val SESSION_PORT_RETRY_MS = 100L
         val renderSlots = Semaphore(MAX_CONCURRENT_RENDERERS)
     }

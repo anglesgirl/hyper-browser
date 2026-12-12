@@ -8,6 +8,7 @@ import com.example.javbrowser.ech.browser.BrowserProfileStore
 import com.example.javbrowser.ech.gecko.GeckoRuntimeProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -749,46 +750,63 @@ object UnifiedCatalogSearch {
             }
         }
 
-        val staticResult = (fetched as? CatalogFetchOutcome.Page)?.let { parsePage(it, "静态") }
-        if ((staticResult != null && staticResult.status != "unknown") || renderedPageFetcher == null) {
+        val staticPage = fetched as? CatalogFetchOutcome.Page
+        val staticResult = staticPage?.let { parsePage(it, "静态") }
+        val recoverableHttpStatus = staticPage?.code
+            ?.takeIf(::isRecoverableCatalogHttpStatus)
+            ?.takeIf { staticResult?.status == "failed" }
+        val shouldUseRenderedFallback = staticNetworkFailure != null ||
+            staticResult == null ||
+            staticResult.status == "unknown" ||
+            recoverableHttpStatus != null
+        if (!shouldUseRenderedFallback || renderedPageFetcher == null) {
             return finalize(staticResult ?: result("failed", staticNetworkFailure ?: "静态搜索请求失败"))
         }
         val fallbackReason = staticNetworkFailure?.let { "静态搜索请求失败（$it）" }
+            ?: recoverableHttpStatus?.let { "静态搜索请求返回 HTTP $it" }
             ?: if (preferRenderedTransport) null else "静态页面未识别结果卡片"
         fun withFallbackReason(message: String): String =
             fallbackReason?.let { "$it；$message" } ?: message
 
         val renderSite = verifiedDomainAlias?.let(site::withCurrentHost) ?: site
         val renderUrl = renderSite.searchUrlFor(term)
-        val renderedFetchStartedAt = System.nanoTime()
-        val rendered = try {
-            renderedPageFetcher.fetch(renderSite, renderUrl).also { outcome ->
+        suspend fun fetchRenderedAttempt(phase: String): CatalogFetchOutcome {
+            val attemptStartedAt = System.nanoTime()
+            val outcome = try {
+                renderedPageFetcher.fetch(renderSite, renderUrl)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
                 trace.recordFetch(
-                    phase = "rendered",
-                    outcome = outcome.diagnosticName(),
-                    durationMs = (System.nanoTime() - renderedFetchStartedAt) / 1_000_000,
+                    phase = phase,
+                    outcome = "error",
+                    durationMs = (System.nanoTime() - attemptStartedAt) / 1_000_000,
                     requestedUrl = renderUrl,
-                    finalUrl = (outcome as? CatalogFetchOutcome.Page)?.url,
-                    statusCode = (outcome as? CatalogFetchOutcome.Page)?.code,
-                    body = (outcome as? CatalogFetchOutcome.Page)?.body,
-                    contentType = (outcome as? CatalogFetchOutcome.Page)?.contentType,
-                    redirectCount = (outcome as? CatalogFetchOutcome.Page)?.redirectCount ?: 0,
-                    message = outcome.diagnosticMessage(),
-                    error = (outcome as? CatalogFetchOutcome.Rejected)?.error,
-                    transportObservation = (outcome as? CatalogFetchOutcome.Page)?.transportObservation
+                    message = catalogFailureMessage(error),
+                    error = error
                 )
+                return CatalogFetchOutcome.Rejected(catalogFailureMessage(error), error)
             }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
             trace.recordFetch(
-                phase = "rendered",
-                outcome = "error",
-                durationMs = (System.nanoTime() - renderedFetchStartedAt) / 1_000_000,
+                phase = phase,
+                outcome = outcome.diagnosticName(),
+                durationMs = (System.nanoTime() - attemptStartedAt) / 1_000_000,
                 requestedUrl = renderUrl,
-                error = error
+                finalUrl = (outcome as? CatalogFetchOutcome.Page)?.url,
+                statusCode = (outcome as? CatalogFetchOutcome.Page)?.code,
+                body = (outcome as? CatalogFetchOutcome.Page)?.body,
+                contentType = (outcome as? CatalogFetchOutcome.Page)?.contentType,
+                redirectCount = (outcome as? CatalogFetchOutcome.Page)?.redirectCount ?: 0,
+                message = outcome.diagnosticMessage(),
+                error = (outcome as? CatalogFetchOutcome.Rejected)?.error,
+                transportObservation = (outcome as? CatalogFetchOutcome.Page)?.transportObservation
             )
-            return result("failed", "$fallbackReason；Gecko 动态渲染失败：${catalogFailureMessage(error)}")
+            return outcome
+        }
+        var rendered = fetchRenderedAttempt("rendered")
+        if (site.id == "jable" && isGeckoNetworkReset((rendered as? CatalogFetchOutcome.Rejected)?.error)) {
+            delay(JABLE_RESET_RETRY_DELAY_MS)
+            rendered = fetchRenderedAttempt("rendered_retry")
         }
         val finalResult = when (rendered) {
             is CatalogFetchOutcome.Rejected -> result(
@@ -1022,6 +1040,7 @@ object UnifiedCatalogSearch {
     private const val MAX_REDIRECTS = 5
     private const val MAX_ITEMS = 30
     private const val REQUEST_TIMEOUT_MS = 14_000L
+    private const val JABLE_RESET_RETRY_DELAY_MS = 250L
     private const val READ_TIMEOUT_MS = 12_000L
     private const val TRACE_PROBE_TIMEOUT_MS = 8_000L
     private const val TRACE_READ_TIMEOUT_MS = 5_000L
@@ -1050,6 +1069,23 @@ private fun CatalogFetchOutcome.diagnosticMessage(): String? = when (this) {
 }
 
 private class BodyTooLargeException : IOException()
+
+private fun isRecoverableCatalogHttpStatus(status: Int): Boolean =
+    status == 403 || status == 408 || status == 425 || status in 500..599
+
+private fun isGeckoNetworkReset(error: Throwable?): Boolean {
+    var cause = error ?: return false
+    while (true) {
+        if (cause is WebRequestError) {
+            return cause.category == WebRequestError.ERROR_CATEGORY_NETWORK &&
+                cause.code == WebRequestError.ERROR_NET_RESET
+        }
+        val next = cause.cause ?: break
+        if (next === cause) break
+        cause = next
+    }
+    return false
+}
 
 private fun isGeckoNetworkFailure(error: Throwable): Boolean {
     var cause = error

@@ -5,8 +5,8 @@
   const NATIVE_APP = "hyperBrowserCatalog";
   const MAX_HTML_CHARS = 2_000_000;
   const MAX_TRACE_TEXT_CHARS = 16 * 1024;
-  const MAX_CONNECT_ATTEMPTS = 7;
-  const CONNECT_RETRY_DELAYS_MS = [100, 200, 400, 800, 1200, 1600];
+  const MAX_CONNECT_ATTEMPTS = 10;
+  const CONNECT_RETRY_DELAYS_MS = [100, 200, 400, 800, 1200, 1600, 2000, 2000, 2000];
   const runtime = globalThis.browser?.runtime;
   if (!runtime?.connectNative) return;
 

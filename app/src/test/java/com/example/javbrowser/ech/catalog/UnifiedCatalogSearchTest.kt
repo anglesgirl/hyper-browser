@@ -267,6 +267,150 @@ class UnifiedCatalogSearchTest {
     }
 
     @Test
+    fun recoverableStaticHttpErrorsFallBackBut7mmTvKeepsItsSuccessfulStaticResults() = runBlocking {
+        val renderedSites = Collections.synchronizedSet(mutableSetOf<String>())
+        val response = UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { site, url ->
+                when (site.id) {
+                    "avple" -> CatalogFetchOutcome.Page(403, url, "<html><body>Forbidden</body></html>")
+                    "supjav" -> CatalogFetchOutcome.Page(503, url, "<html><body>Unavailable</body></html>")
+                    "7mmtv" -> CatalogFetchOutcome.Page(
+                        200,
+                        url,
+                        "<div class='video'><a href='/zh/av_content/123/jk-result.html'>7MMTV result</a></div>"
+                    )
+                    else -> CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+                }
+            },
+            CatalogPageFetcher { site, url ->
+                renderedSites += site.id
+                when (site.id) {
+                    "avple" -> CatalogFetchOutcome.Page(
+                        null,
+                        url,
+                        "<div class='video-item'><a href='/video/jk-result'><span class='title'>Avple result</span></a></div>"
+                    )
+                    "supjav" -> CatalogFetchOutcome.Page(
+                        null,
+                        url,
+                        "<article class='post'><h3><a href='/12345.html'>SUPJAV result</a></h3></article>"
+                    )
+                    else -> CatalogFetchOutcome.Rejected("unexpected rendered fallback")
+                }
+            }
+        )
+
+        fun resultFor(id: String) = (0 until response.getJSONArray("results").length())
+            .map { response.getJSONArray("results").getJSONObject(it) }
+            .first { it.getString("id") == id }
+
+        assertEquals("results", resultFor("avple").getString("status"))
+        assertEquals("results", resultFor("supjav").getString("status"))
+        assertEquals("results", resultFor("7mmtv").getString("status"))
+        assertFalse("7mmtv" in renderedSites)
+        assertEquals(1, resultFor("7mmtv").getJSONArray("items").length())
+
+        val report = org.json.JSONObject(CatalogDiagnosticStore.get(response.getString("diagnosticRunId"))!!)
+        fun siteDiagnostics(id: String) = (0 until report.getJSONArray("sites").length())
+            .map { report.getJSONArray("sites").getJSONObject(it) }
+            .first { it.getString("siteId") == id }
+        val avpleParses = siteDiagnostics("avple").getJSONArray("parses")
+        assertEquals("http_error", avpleParses.getJSONObject(0).getString("outcome"))
+        assertEquals(403, avpleParses.getJSONObject(0).getInt("httpStatus"))
+        assertEquals("results", avpleParses.getJSONObject(1).getString("outcome"))
+        val supjavParses = siteDiagnostics("supjav").getJSONArray("parses")
+        assertEquals("http_error", supjavParses.getJSONObject(0).getString("outcome"))
+        assertEquals(503, supjavParses.getJSONObject(0).getInt("httpStatus"))
+        assertEquals("results", supjavParses.getJSONObject(1).getString("outcome"))
+        val sevenMmFetches = siteDiagnostics("7mmtv").getJSONArray("fetches")
+        assertEquals(1, sevenMmFetches.length())
+        assertEquals("static", sevenMmFetches.getJSONObject(0).getString("phase"))
+    }
+
+    @Test
+    fun rateLimitedAndNotFoundStaticResponsesDoNotUseRenderedFallback() = runBlocking {
+        val unexpectedRenderedSites = Collections.synchronizedSet(mutableSetOf<String>())
+        val response = UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { site, url ->
+                when (site.id) {
+                    "pigav" -> CatalogFetchOutcome.Page(429, url, "<html>Too many requests</html>")
+                    "rou_video" -> CatalogFetchOutcome.Page(404, url, "<html>Not found</html>")
+                    else -> CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+                }
+            },
+            CatalogPageFetcher { site, _ ->
+                if (site.id in setOf("pigav", "rou_video")) unexpectedRenderedSites += site.id
+                CatalogFetchOutcome.Rejected("unexpected rendered fallback")
+            }
+        )
+
+        val results = response.getJSONArray("results")
+        val pigAv = (0 until results.length()).map { results.getJSONObject(it) }.first { it.getString("id") == "pigav" }
+        val rouVideo = (0 until results.length()).map { results.getJSONObject(it) }.first { it.getString("id") == "rou_video" }
+        assertEquals("failed", pigAv.getString("status"))
+        assertTrue(pigAv.getString("message").contains("HTTP 429"))
+        assertEquals("failed", rouVideo.getString("status"))
+        assertTrue(rouVideo.getString("message").contains("HTTP 404"))
+        assertTrue(unexpectedRenderedSites.isEmpty())
+    }
+
+    @Test
+    fun jableGeckoSessionResetRetriesTheSameAllowedUrlOnce() = runBlocking {
+        val reset = WebRequestError(
+            WebRequestError.ERROR_NET_RESET,
+            WebRequestError.ERROR_CATEGORY_NETWORK
+        )
+        val jableAttempts = AtomicInteger(0)
+        val missavAttempts = AtomicInteger(0)
+        val jableUrls = Collections.synchronizedList(mutableListOf<String>())
+        val response = UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { _, url ->
+                CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+            },
+            CatalogPageFetcher { site, url ->
+                when (site.id) {
+                    "jable" -> {
+                        jableUrls += url
+                        if (jableAttempts.incrementAndGet() == 1) {
+                            CatalogFetchOutcome.Rejected("transient session reset", reset)
+                        } else {
+                            CatalogFetchOutcome.Page(
+                                null,
+                                url,
+                                "<div class='video-img-box'><a href='/videos/jk-result'>Jable result</a></div>"
+                            )
+                        }
+                    }
+                    "missav" -> {
+                        missavAttempts.incrementAndGet()
+                        CatalogFetchOutcome.Rejected("do not retry other sites", reset)
+                    }
+                    else -> CatalogFetchOutcome.Rejected("not rendered in this test")
+                }
+            }
+        )
+
+        val results = response.getJSONArray("results")
+        val jable = (0 until results.length()).map { results.getJSONObject(it) }.first { it.getString("id") == "jable" }
+        assertEquals("results", jable.getString("status"))
+        assertEquals(1, jable.getJSONArray("items").length())
+        assertEquals(2, jableAttempts.get())
+        assertEquals(jableUrls[0], jableUrls[1])
+        assertEquals(1, missavAttempts.get())
+
+        val report = org.json.JSONObject(CatalogDiagnosticStore.get(response.getString("diagnosticRunId"))!!)
+        val jableDiagnostics = (0 until report.getJSONArray("sites").length())
+            .map { report.getJSONArray("sites").getJSONObject(it) }
+            .first { it.getString("siteId") == "jable" }
+        val fetches = jableDiagnostics.getJSONArray("fetches")
+        assertEquals("rendered", fetches.getJSONObject(1).getString("phase"))
+        assertEquals("rendered_retry", fetches.getJSONObject(2).getString("phase"))
+    }
+
+    @Test
     fun skippedRenderedFallbackRemainsUnknownRatherThanFailureOrEmpty() = runBlocking {
         val response = UnifiedCatalogSearch.search(
             "FC2 PPV 12345",
