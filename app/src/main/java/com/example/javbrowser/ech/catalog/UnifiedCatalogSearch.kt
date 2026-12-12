@@ -369,9 +369,22 @@ object UnifiedCatalogSearch {
     suspend fun search(rawQuery: String, context: Context, runtime: GeckoRuntime): JSONObject {
         val executor = GeckoWebExecutor(runtime)
         val renderedPageFetcher = GeckoRenderedPageFetcher(context.applicationContext, runtime)
+        val settings = BrowserProfileStore.loadBrowserSettings(context.applicationContext)
+        // Static search runs on the Conscrypt ECH stack whenever DoH/ECH
+        // is enabled: GeckoWebExecutor only uses a site's own published
+        // ech= and has no shared-ECH fallback, so Cloudflare sites
+        // without ech= went out with plaintext SNI and were reset by
+        // the carrier. With DoH explicitly disabled by the user, keep
+        // the previous Gecko executor transport.
+        EchDoh.configure(if (settings.dohEnabled) settings.dohProviderUrl else null)
+        val staticPageFetcher: CatalogPageFetcher = if (settings.dohEnabled) {
+            EchStaticPageFetcher()
+        } else {
+            CatalogPageFetcher { site, url -> fetchSitePage(site, url, executor) }
+        }
         return search(
             rawQuery,
-            CatalogPageFetcher { site, url -> fetchSitePage(site, url, executor) },
+            staticPageFetcher,
             renderedPageFetcher,
             diagnosticEnvironment(context.applicationContext),
             diagnosticBuildMetadata(context.applicationContext),
@@ -524,12 +537,23 @@ object UnifiedCatalogSearch {
             .put("androidSdk", Build.VERSION.SDK_INT)
             .put("androidRelease", Build.VERSION.RELEASE)
             .put("geckoViewVersion", "151.0.20260525130955")
-            .put("staticTransport", "GeckoWebExecutor on the shared GeckoRuntime")
+            .put(
+                "staticTransport",
+                if (settings.dohEnabled) {
+                    "OkHttp + Conscrypt ECH (own ech= or shared Cloudflare ECH via configured DoH; fail-closed, no plaintext SNI fallback)"
+                } else {
+                    "GeckoWebExecutor on the shared GeckoRuntime (DoH/ECH disabled in settings)"
+                }
+            )
             .put("renderedTransport", "private GeckoSession on the same GeckoRuntime")
             .put("anonymousStaticRequests", true)
             .put("dohEnabled", settings.dohEnabled)
             .put("echPreferenceEnabled", settings.echEnabled)
-            .put("echPreferenceMeaning", "configured preference only; not evidence that ECH was negotiated")
+            .put(
+                "echPreferenceMeaning",
+                "per-fetch transport.ech fields record the ECH config source actually used; " +
+                    "this flag alone is only the configured preference"
+            )
             .put("httpsOnlyEnabled", settings.httpsOnlyEnabled)
             .put("echFallbackToOriginWhenAllFailed", !settings.echEnabled)
     }
@@ -618,9 +642,12 @@ object UnifiedCatalogSearch {
                 outcome = "error",
                 durationMs = (System.nanoTime() - staticFetchStartedAt) / 1_000_000,
                 requestedUrl = url,
-                error = error
+                message = catalogFailureMessage(error),
+                error = error,
+                diagnosticStage = (error as? CatalogEchException)?.diagnosticStage,
+                diagnosticCode = (error as? CatalogEchException)?.diagnosticCode
             )
-            if (isGeckoNetworkFailure(error)) {
+            if (isCatalogNetworkFailure(error)) {
                 staticNetworkFailure = catalogFailureMessage(error)
                 null
             } else {
@@ -917,7 +944,9 @@ object UnifiedCatalogSearch {
                     durationMs = (System.nanoTime() - fallbackStartedAt) / 1_000_000,
                     requestedUrl = url,
                     message = catalogFailureMessage(error),
-                    error = error
+                    error = error,
+                    diagnosticStage = (error as? CatalogEchException)?.diagnosticStage,
+                    diagnosticCode = (error as? CatalogEchException)?.diagnosticCode
                 )
                 null
             }
@@ -1344,9 +1373,10 @@ private fun isGeckoNetworkReset(error: Throwable?): Boolean {
     return false
 }
 
-private fun isGeckoNetworkFailure(error: Throwable): Boolean {
+private fun isCatalogNetworkFailure(error: Throwable): Boolean {
     var cause = error
     while (true) {
+        if (cause is CatalogEchException) return true
         if (cause is WebRequestError && cause.category == WebRequestError.ERROR_CATEGORY_NETWORK) {
             return true
         }
@@ -1381,6 +1411,7 @@ private suspend fun GeckoResult<WebResponse>.awaitResponse(): WebResponse =
     }
 
 internal fun catalogFailureMessage(error: Throwable): String {
+    if (error is CatalogEchException) return error.message ?: "静态 ECH 请求失败"
     var cause = error
     while (true) {
         if (cause is WebRequestError) {

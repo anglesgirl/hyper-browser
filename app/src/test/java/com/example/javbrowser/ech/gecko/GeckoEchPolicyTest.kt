@@ -9,6 +9,8 @@ class GeckoEchPolicyTest {
     fun enabledEchNeverFallsBackToOriginWhenAllEchAttemptsFail() {
         val preferences = GeckoEchPolicy.preferences(enabled = true)
         assertTrue(preferences.contains("network.dns.echconfig.enabled: true"))
+        // HTTPS records must come from TRR, never the polluted system resolver.
+        assertTrue(preferences.contains("network.dns.native_https_query: false"))
         assertTrue(preferences.contains("network.dns.force_waiting_https_rr: true"))
         assertTrue(preferences.contains("network.dns.echconfig.fallback_to_origin_when_all_failed: false"))
     }

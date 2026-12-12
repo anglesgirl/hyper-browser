@@ -353,7 +353,16 @@ internal fun catalogBuildMetadata(
 
 internal data class CatalogTransportObservation(
     val secureConnection: Boolean? = null,
-    val serverCertificateAvailable: Boolean? = null
+    val serverCertificateAvailable: Boolean? = null,
+    /** Transport that produced the response, e.g. "conscrypt_ech". */
+    val transport: String? = null,
+    val echOffered: Boolean? = null,
+    val echAccepted: Boolean? = null,
+    /** "own" (site HTTPS record) or "shared" (cloudflare-ech.com). */
+    val echConfigSource: String? = null,
+    val echConfigBytes: Int? = null,
+    /** Bounded DoH source label ("doh" / "doh+共享"); never a URL. */
+    val dohSource: String? = null
 )
 
 internal fun catalogTransportDiagnostics(
@@ -362,14 +371,22 @@ internal fun catalogTransportDiagnostics(
     observation: CatalogTransportObservation? = null,
     redirectCount: Int = 0
 ): JSONObject {
-    val source = when (phase) {
-        "static" -> "GeckoWebExecutor.WebResponse"
-        "rendered" -> "GeckoSession navigation callbacks"
+    val isConscryptEch = observation?.transport == EchStaticPageFetcher.TRANSPORT_NAME
+    val source = when {
+        isConscryptEch -> "OkHttp + Conscrypt ECH static fetch"
+        phase == "static" || phase == "static_fallback" -> "GeckoWebExecutor.WebResponse"
+        phase == "rendered" || phase == "rendered_retry" -> "GeckoSession navigation callbacks"
         else -> "unknown"
     }
-    val limitation = when (phase) {
-        "static" -> "GeckoView 151 WebResponse exposes isSecure and certificate, but not the negotiated HTTP protocol, TLS version/cipher suite, or ECH handshake outcome."
-        "rendered" -> "GeckoView 151 GeckoSession navigation callbacks do not expose the negotiated HTTP protocol, TLS version/cipher suite, or ECH handshake outcome."
+    val limitation = when {
+        isConscryptEch ->
+            "Static fetch ran under a REQUIRED ECH policy with a config from DoH; " +
+                "a received response means the ECH handshake was accepted, a rejected " +
+                "config fails closed instead of downgrading to plaintext SNI."
+        phase == "static" || phase == "static_fallback" ->
+            "GeckoView 151 WebResponse exposes isSecure and certificate, but not the negotiated HTTP protocol, TLS version/cipher suite, or ECH handshake outcome."
+        phase == "rendered" || phase == "rendered_retry" ->
+            "GeckoView 151 GeckoSession navigation callbacks do not expose the negotiated HTTP protocol, TLS version/cipher suite, or ECH handshake outcome."
         else -> "No per-request transport negotiation metadata is exposed for this fetch phase."
     }
     return JSONObject()
@@ -383,11 +400,19 @@ internal fun catalogTransportDiagnostics(
         .put("httpProtocol", "unknown")
         .put("tlsVersion", "unknown")
         .put("tlsCipherSuite", "unknown")
-        .put("echStatus", "unknown")
+        .put("transport", observation?.transport ?: "unknown")
+        .put("echStatus", when {
+            observation?.echAccepted == true -> "accepted"
+            observation?.echOffered == true -> "offered"
+            else -> "unknown"
+        })
         .put("ech", JSONObject()
-            .put("clientHelloEchOffered", "unknown")
-            .put("accepted", "unknown")
-            .put("rejected", "unknown")
+            .put("clientHelloEchOffered", observation?.echOffered ?: "unknown")
+            .put("accepted", observation?.echAccepted ?: "unknown")
+            .put("rejected", if (observation?.echAccepted == true) false else "unknown")
+            .put("configSource", observation?.echConfigSource ?: "unknown")
+            .put("configBytes", observation?.echConfigBytes ?: "unknown")
+            .put("dohSource", observation?.dohSource ?: "unknown")
             .put("unavailableReason", limitation))
         .put("secureConnection", observation?.secureConnection ?: "unknown")
         .put("serverCertificateAvailable", observation?.serverCertificateAvailable ?: "unknown")
@@ -482,6 +507,9 @@ internal class CatalogSiteDiagnosticTrace(
         parseOutcomes.any { it == "http_rate_limited" || it == "http_error" } -> "http_error"
         sawNetworkFailure -> "network_failure"
         parseOutcomes.any { it == "unrecognized" } -> "unrecognized_structure"
+        "ech_no_config" in diagnosticCodes -> "ech_no_config"
+        "ech_doh_failed" in diagnosticCodes -> "ech_doh_failed"
+        diagnosticCodes.any { it.startsWith("ech_") } -> "ech_failed"
         status == "action" -> "action_required"
         status == "failed" -> "failed"
         else -> "unknown"

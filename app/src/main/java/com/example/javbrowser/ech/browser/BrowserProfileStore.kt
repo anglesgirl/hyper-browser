@@ -28,15 +28,24 @@ data class BrowserBookmark(
 )
 
 /**
- * DoH bootstrap IP 池（移动宽带偶发阻断时随机切换，避免单点全死）。
- * 默认 172.64.146.66；育碧商店 IP 做备用（104.18.40.152 / 172.64.147.104）。
+ * DoH bootstrap IP 池：只用真机验证过的 cloudflare-ech.com 边缘 IP
+ * （104.18.10.118 / 104.18.11.118，2026-11-26 实测，Han1meViewer 与
+ * javbrowser 的 ECH 栈同款）。任意 CF 边缘 IP 都能按 SNI 路由到
+ * Gateway DoH 主机名。旧池子（172.64.146.66 等）沙箱能通、真机拿
+ * 不到配置，随机抽到就是整轮 DoH 死掉，不再混入。
  */
 val DOH_BOOTSTRAP_POOL = listOf(
-    "172.64.146.66",   // 默认（Cloudflare）
-    "104.16.140.137",  // 旧默认
-    "104.16.141.137",  // 旧备用
-    "104.18.40.152",   // 育碧商店
-    "172.64.147.104",  // 育碧商店
+    "104.18.10.118",
+    "104.18.11.118",
+)
+
+/** 旧版本默认/池内 bootstrap 值：视为未手动指定，迁移到新池。 */
+val LEGACY_DOH_BOOTSTRAP_IPS = setOf(
+    "172.64.146.66",
+    "104.16.140.137",
+    "104.16.141.137",
+    "104.18.40.152",
+    "172.64.147.104",
 )
 
 /** 从池中随机取一个 bootstrap IP */
@@ -69,7 +78,7 @@ data class BrowserSettings(
     val openNewTabsInCurrentTab: Boolean = false,
     val dohEnabled: Boolean = true,
     val dohProviderUrl: String = DEFAULT_DOH_PROVIDER_URL,
-    val dohBootstrapIp: String = "172.64.146.66",
+    val dohBootstrapIp: String = "",
     val httpsOnlyEnabled: Boolean = false,
     val privacyProtectionLevel: String = PRIVACY_PROTECTION_STANDARD,
     val localePreference: String = LOCALE_DEFAULT,

@@ -189,6 +189,21 @@ jobs:
             echo "Unified catalog search must not create independent HTTP requests" >&2
             exit 1
           fi
+          ech_fetcher="app/src/main/java/com/example/javbrowser/ech/catalog/EchStaticPageFetcher.kt"
+          ech_doh="app/src/main/java/com/example/javbrowser/ech/catalog/EchDoh.kt"
+          conscrypt_ech="app/src/main/java/com/example/javbrowser/ech/catalog/ConscryptEch.kt"
+          grep -F 'EchStaticPageFetcher()' "$search"
+          grep -F 'ConscryptEch.newSslPair()' "$ech_fetcher"
+          grep -F 'ech_no_config' "$ech_fetcher"
+          grep -F 'getNetworkSecurityPolicy' "$conscrypt_ech"
+          grep -F 'SHARED_ECH_HOST = "cloudflare-ech.com"' "$ech_doh"
+          grep -F 'org.conscrypt:conscrypt-android' app/build.gradle.kts
+          grep -F 'keep class org.conscrypt.**' app/proguard-rules.pro
+          grep -F 'ConscryptEch$PolicyTrustManager' app/proguard-rules.pro
+          if grep -Eq 'followRedirects\(true\)|CookieJar|cookieJar' "$ech_fetcher"; then
+            echo "Static ECH fetch must stay anonymous with manual redirect handling" >&2
+            exit 1
+          fi
           if grep -Eq 'android\.webkit\.WebView|OkHttpClient|\.newCall\(' "$renderer"; then
             echo "Rendered fallback must stay on Gecko's ECH-configured runtime" >&2
             exit 1

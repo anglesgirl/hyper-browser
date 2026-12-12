@@ -7,6 +7,7 @@ import com.example.javbrowser.ech.browser.BrowserProfileStore
 import com.example.javbrowser.ech.browser.BrowserSettings
 import com.example.javbrowser.ech.browser.BrowserWebNotificationController
 import com.example.javbrowser.ech.browser.DOH_BOOTSTRAP_POOL
+import com.example.javbrowser.ech.browser.LEGACY_DOH_BOOTSTRAP_IPS
 import com.example.javbrowser.ech.browser.randomDohBootstrapIp
 import com.example.javbrowser.ech.data.AtomicFileWriter
 import org.mozilla.geckoview.ContentBlocking
@@ -255,7 +256,10 @@ object GeckoRuntimeProvider {
             // 移动宽带偶发阻断单个 IP 时，下次启动自动换，避免全死。
             // 用户在设置里手动填了 IP 则尊重手动值。
             val bootstrapIp = settings.dohBootstrapIp.trim()
-            val effectiveBootstrap = if (bootstrapIp.isBlank() || bootstrapIp in DOH_BOOTSTRAP_POOL) {
+            val effectiveBootstrap = if (
+                bootstrapIp.isBlank() || bootstrapIp in DOH_BOOTSTRAP_POOL ||
+                bootstrapIp in LEGACY_DOH_BOOTSTRAP_IPS
+            ) {
                 randomDohBootstrapIp().also {
                     Log.i("GeckoRuntime", "DoH bootstrap 随机选择: $it (池: ${DOH_BOOTSTRAP_POOL.size} 个)")
                 }
