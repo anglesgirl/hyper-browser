@@ -150,20 +150,170 @@ class CatalogSearchDiagnosticsTest {
             serverHeader = "cloudflare",
             cfRayHeaderPresent = true,
             contentType = "text/plain; charset=UTF-8",
-            body = "h=missav.ws\nsni=encrypted\nhttp=http/3\ntls=TLSv1.3\ncolo=LAX\nkex=X25519\nip=203.0.113.8\nuag=private-agent"
+            body = "h=missav.ws\nsni=encrypted\nhttp=http/3\ntls=TLSv1.3\ncolo=LAX\nloc=CN\nkex=X25519\nip=203.0.113.8\nuag=private-agent"
         )
 
         assertEquals("reported", probe.getString("status"))
         assertEquals("missav.ws", probe.getString("targetHost"))
         assertTrue(probe.getString("scope").contains("trace_request_only"))
         val fields = probe.getJSONObject("traceFields")
+        assertEquals("missav.ws", fields.getString("h"))
         assertEquals("encrypted", fields.getString("sni"))
         assertEquals("http/3", fields.getString("http"))
         assertEquals("TLSv1.3", fields.getString("tls"))
         assertEquals("LAX", fields.getString("colo"))
+        assertEquals("CN", fields.getString("loc"))
         assertEquals("X25519", fields.getString("kex"))
         assertFalse(probe.toString().contains("203.0.113.8"))
         assertFalse(probe.toString().contains("private-agent"))
+    }
+
+    @Test
+    fun sessionTraceKeepsItsOwnFieldsAndMarksMissingResponseMetadata() {
+        val session = catalogCloudflareTraceSessionProbeResponse(
+            targetHost = "missav.ws",
+            finalUrl = "https://missav.ws/cdn-cgi/trace",
+            secure = true,
+            body = "h=missav.ws\nsni=encrypted\nhttp=http/3\ntls=TLSv1.3\ncolo=SJC\nloc=CN\nkex=X25519MLKEM768\nip=203.0.113.8\nuag=private-agent"
+        )
+        val fields = session.getJSONObject("traceFields")
+        val evidence = session.getJSONObject("cloudflareEvidence")
+
+        assertEquals("reported_partial", session.getString("status"))
+        assertTrue(session.getBoolean("requestSent"))
+        assertTrue(session.isNull("httpStatus"))
+        assertFalse(session.getBoolean("responseHeadersAvailable"))
+        assertEquals("missav.ws", fields.getString("h"))
+        assertEquals("encrypted", fields.getString("sni"))
+        assertEquals("http/3", fields.getString("http"))
+        assertEquals("TLSv1.3", fields.getString("tls"))
+        assertEquals("SJC", fields.getString("colo"))
+        assertEquals("CN", fields.getString("loc"))
+        assertEquals("X25519MLKEM768", fields.getString("kex"))
+        assertEquals("unknown", evidence.getString("cloudflareServerHeaderVerified"))
+        assertFalse(session.toString().contains("203.0.113.8"))
+        assertFalse(session.toString().contains("private-agent"))
+
+        val mismatched = catalogCloudflareTraceSessionProbeResponse(
+            targetHost = "missav.ws",
+            finalUrl = "https://missav.ws/cdn-cgi/trace",
+            secure = true,
+            body = "h=another.example\nsni=encrypted"
+        )
+        assertEquals("not_supported", mismatched.getString("status"))
+        assertTrue(mismatched.isNull("traceFields"))
+    }
+
+    @Test
+    fun runtimeConfigEvidenceSeparatesLiveDohFromEchConfigSnapshots() {
+        val preferences = JSONObject()
+            .put("network.dns.native_https_query", true)
+            .put("network.dns.echconfig.enabled", true)
+            .put("network.dns.http3_echconfig.enabled", true)
+            .put("network.dns.force_waiting_https_rr", true)
+            .put("network.dns.echconfig.fallback_to_origin_when_all_failed", false)
+            .put("security.tls.ech.grease_http3", true)
+            .put("security.tls.ech.grease_probability", 0.0)
+        val creationInput = JSONObject()
+            .put("source", "GeckoRuntime.create config-file input; not native preference readback")
+            .put("preferences", preferences)
+        val currentFile = JSONObject()
+            .put("source", "current app-generated config-file snapshot; not Gecko profile readback")
+            .put("preferences", JSONObject(preferences.toString()))
+
+        val evidence = catalogRuntimeConfigEvidence(
+            resolverMode = 3,
+            trustedResolverUri = "https://dns.example/dns-query?token=secret-value",
+            defaultResolverUri = "https://dns.example/dns-query",
+            echRuntimeCreationConfigInput = creationInput,
+            echCurrentGeneratedConfigFile = currentFile,
+            runtimeMatchesProviderSingleton = true
+        )
+        val live = evidence.getJSONObject("runtimeSettingsLiveReadback")
+        val ech = evidence.getJSONObject("ech")
+
+        assertEquals("TRR_MODE_ONLY", live.getString("trustedRecursiveResolverModeName"))
+        assertEquals("https://dns.example/", live.getString("trustedRecursiveResolverUriSanitized"))
+        assertTrue(evidence.getBoolean("runtimeMatchesProviderSingleton"))
+        assertTrue(ech.getBoolean("runtimeCreationInputMatchesCurrentFile"))
+        assertEquals(true, ech.getJSONObject("runtimeCreationConfigInput")
+            .getJSONObject("preferences").getBoolean("network.dns.echconfig.enabled"))
+        assertEquals("unavailable_in_GeckoView_151", ech.getString("nativeRuntimePreferenceReadback"))
+        assertEquals("unknown", ech.getString("negotiatedEchOutcome"))
+        assertFalse(evidence.toString().contains("secret-value"))
+
+        val changedFile = JSONObject(currentFile.toString())
+            .put("preferences", JSONObject(preferences.toString())
+                .put("network.dns.echconfig.enabled", false))
+        val changedEvidence = catalogRuntimeConfigEvidence(
+            resolverMode = 3,
+            trustedResolverUri = "https://dns.example/dns-query",
+            defaultResolverUri = "https://dns.example/dns-query",
+            echRuntimeCreationConfigInput = creationInput,
+            echCurrentGeneratedConfigFile = changedFile,
+            runtimeMatchesProviderSingleton = true
+        )
+        assertFalse(changedEvidence.getJSONObject("ech").getBoolean("runtimeCreationInputMatchesCurrentFile"))
+    }
+
+    @Test
+    fun comparisonStoresIndependentPathsAndRuntimeEvidenceInManualDiagnosticReport() = runBlocking {
+        val search = UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { _, url ->
+                CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+            }
+        )
+        val runId = search.getString("diagnosticRunId")
+        val runtimeEvidence = catalogRuntimeConfigEvidence(
+            resolverMode = 3,
+            trustedResolverUri = "https://dns.example/dns-query",
+            defaultResolverUri = "https://dns.example/dns-query",
+            echRuntimeCreationConfigInput = null,
+            echCurrentGeneratedConfigFile = null,
+            runtimeMatchesProviderSingleton = true
+        )
+        val session = catalogCloudflareTraceSessionProbeResponse(
+            "missav.ws", "https://missav.ws/cdn-cgi/trace", true,
+            "h=missav.ws\nsni=encrypted\nhttp=http/3"
+        ).put("runtimeConfigEvidence", runtimeEvidence)
+        val executor = catalogCloudflareTraceProbeResponse(
+            targetHost = "missav.ws",
+            statusCode = 200,
+            redirected = false,
+            secure = true,
+            serverHeader = "cloudflare",
+            cfRayHeaderPresent = true,
+            contentType = "text/plain",
+            body = "h=missav.ws\nsni=plaintext\nhttp=http/2"
+        ).put("runtimeConfigEvidence", runtimeEvidence)
+        val comparison = catalogCloudflareTraceComparison(
+            targetHost = "missav.ws",
+            targetUrl = "https://missav.ws/cdn-cgi/trace",
+            sessionProbe = session,
+            executorProbe = executor
+        )
+
+        assertEquals("complete", comparison.getString("status"))
+        assertTrue(comparison.getBoolean("sameTargetUrl"))
+        assertEquals("geckoSession", comparison.getJSONArray("requestOrder").getString(0))
+        assertEquals("geckoWebExecutor", comparison.getJSONArray("requestOrder").getString(1))
+        assertEquals("encrypted", comparison.getJSONObject("geckoSession")
+            .getJSONObject("traceFields").getString("sni"))
+        assertEquals("plaintext", comparison.getJSONObject("geckoWebExecutor")
+            .getJSONObject("traceFields").getString("sni"))
+        assertTrue(comparison.getJSONObject("geckoSession").has("runtimeConfigEvidence"))
+        assertTrue(comparison.getJSONObject("geckoWebExecutor").has("runtimeConfigEvidence"))
+
+        val missav = UnifiedCatalogSearch.sites.first { it.id == "missav" }
+        assertTrue(CatalogDiagnosticStore.attachCloudflareTraceComparison(runId, missav.id, comparison))
+        val stored = JSONObject(CatalogDiagnosticStore.get(runId)!!)
+        val storedSite = (0 until stored.getJSONArray("sites").length())
+            .map { stored.getJSONArray("sites").getJSONObject(it) }
+            .first { it.getString("siteId") == missav.id }
+        assertTrue(storedSite.getJSONObject("cloudflareTraceComparison").has("geckoSession"))
+        assertTrue(storedSite.getJSONObject("cloudflareTraceSessionProbe").has("runtimeConfigEvidence"))
+        assertTrue(storedSite.getJSONObject("cloudflareTraceProbe").has("runtimeConfigEvidence"))
     }
 
     @Test

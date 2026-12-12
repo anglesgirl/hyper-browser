@@ -67,17 +67,22 @@ class UnifiedCatalogSearchTest {
     @Test
     fun searchDelegatesEverySiteThroughTheInjectedFetcher() = runBlocking {
         val fetchedSites = Collections.synchronizedSet(mutableSetOf<String>())
+        val traceRequests = AtomicInteger(0)
         val response = UnifiedCatalogSearch.search(
             "FC2 PPV 12345",
             CatalogPageFetcher { site, url ->
                 assertTrue(site.allows(url))
                 assertTrue(url.startsWith("https://"))
+                if (url.contains("/cdn-cgi/trace")) {
+                    traceRequests.incrementAndGet()
+                }
                 fetchedSites += site.id
                 CatalogFetchOutcome.Page(200, url, "<html><body></body></html>")
             }
         )
 
         assertEquals(UnifiedCatalogSearch.sites.size, fetchedSites.size)
+        assertEquals(0, traceRequests.get())
         assertEquals(UnifiedCatalogSearch.sites.size, response.getJSONArray("results").length())
         assertEquals("FC2-PPV-12345", response.getString("normalizedQuery"))
         assertEquals("code", response.getString("mode"))

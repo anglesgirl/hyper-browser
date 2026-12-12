@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import com.example.javbrowser.ech.BuildConfig
 import com.example.javbrowser.ech.browser.BrowserProfileStore
+import com.example.javbrowser.ech.gecko.GeckoRuntimeProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -209,20 +210,52 @@ object UnifiedCatalogSearch {
                     site.allows("https://$candidate/") || site.redirectAlias("https://$candidate/") == candidate
                 }
             val siteForSearch = site.withCurrentHost(savedAlias)
-            val result = if (!siteForSearch.allows(targetUrl)) {
-                catalogCloudflareTraceProbeState(
+            val startedNanos = System.nanoTime()
+            val sessionProbe: JSONObject
+            val executorProbe: JSONObject
+            if (!siteForSearch.allows(targetUrl)) {
+                sessionProbe = catalogCloudflareTraceSessionProbeState(
                     "not_supported", targetHost, false,
-                    "目标主机不在该目录站点允许的 HTTPS 域名范围内；未发送请求。"
+                    "目标主机不在该目录站点允许的 HTTPS 域名范围内；未发送 session 请求。"
+                )
+                executorProbe = catalogCloudflareTraceProbeState(
+                    "not_supported", targetHost, false,
+                    "目标主机不在该目录站点允许的 HTTPS 域名范围内；未发送 executor 请求。"
                 )
             } else {
-                val startedNanos = System.nanoTime()
-                try {
-                    fetchCloudflareTrace(targetHost, targetUrl, GeckoWebExecutor(runtime))
+                val sessionRuntimeEvidence = runtimeConfigEvidence(context, runtime)
+                val sessionStartedNanos = System.nanoTime()
+                sessionProbe = try {
+                    withTimeout(TRACE_PROBE_TIMEOUT_MS) {
+                        GeckoSessionCloudflareTraceFetcher(context.applicationContext, runtime)
+                            .fetch(siteForSearch, targetHost, targetUrl)
+                    }
+                } catch (error: TimeoutCancellationException) {
+                    if (!currentCoroutineContext().isActive) throw error
+                    catalogCloudflareTraceSessionProbeState(
+                        "probe_failed", targetHost, null,
+                        "GeckoSession trace 页面加载或读取文本超时；该超时点无法确认请求是否已发起。"
+                    )
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    catalogCloudflareTraceSessionProbeState(
+                        "probe_failed", targetHost, true, catalogFailureMessage(error)
+                    )
+                }.put("durationMs", ((System.nanoTime() - sessionStartedNanos) / 1_000_000).coerceAtLeast(0))
+                    .put("runtimeConfigEvidence", sessionRuntimeEvidence)
+
+                val executorRuntimeEvidence = runtimeConfigEvidence(context, runtime)
+                val executorStartedNanos = System.nanoTime()
+                executorProbe = try {
+                    withTimeout(TRACE_PROBE_TIMEOUT_MS) {
+                        fetchCloudflareTrace(targetHost, targetUrl, GeckoWebExecutor(runtime))
+                    }
                 } catch (error: TimeoutCancellationException) {
                     if (!currentCoroutineContext().isActive) throw error
                     catalogCloudflareTraceProbeState(
                         "probe_failed", targetHost, true,
-                        "目标站 /cdn-cgi/trace 请求超时。"
+                        "GeckoWebExecutor trace 请求超时。"
                     )
                 } catch (error: CancellationException) {
                     throw error
@@ -230,14 +263,42 @@ object UnifiedCatalogSearch {
                     catalogCloudflareTraceProbeState(
                         "probe_failed", targetHost, true, catalogFailureMessage(error)
                     )
-                }.put("durationMs", ((System.nanoTime() - startedNanos) / 1_000_000).coerceAtLeast(0))
-            }.put("completedAtEpochMs", System.currentTimeMillis())
+                }.put("durationMs", ((System.nanoTime() - executorStartedNanos) / 1_000_000).coerceAtLeast(0))
+                    .put("runtimeConfigEvidence", executorRuntimeEvidence)
+            }
 
-            check(CatalogDiagnosticStore.attachCloudflareTraceProbe(runId, siteId, result)) {
+            if (!sessionProbe.has("runtimeConfigEvidence")) {
+                sessionProbe.put("runtimeConfigEvidence", runtimeConfigEvidence(context, runtime))
+            }
+            if (!executorProbe.has("runtimeConfigEvidence")) {
+                executorProbe.put("runtimeConfigEvidence", runtimeConfigEvidence(context, runtime))
+            }
+            val result = catalogCloudflareTraceComparison(
+                targetHost = targetHost,
+                targetUrl = targetUrl,
+                sessionProbe = sessionProbe,
+                executorProbe = executorProbe
+            )
+                .put("durationMs", ((System.nanoTime() - startedNanos) / 1_000_000).coerceAtLeast(0))
+                .put("completedAtEpochMs", System.currentTimeMillis())
+
+            check(CatalogDiagnosticStore.attachCloudflareTraceComparison(runId, siteId, result)) {
                 "诊断记录已过期，请重新搜索后再测。"
             }
             result
         }
+
+    private fun runtimeConfigEvidence(context: Context, runtime: GeckoRuntime): JSONObject {
+        val liveSettings = runtime.settings
+        return catalogRuntimeConfigEvidence(
+            resolverMode = liveSettings.getTrustedRecusiveResolverMode(),
+            trustedResolverUri = liveSettings.getTrustedRecursiveResolverUri(),
+            defaultResolverUri = liveSettings.getDefaultRecursiveResolverUri(),
+            echRuntimeCreationConfigInput = GeckoRuntimeProvider.traceRuntimeCreationEchConfigInput(runtime),
+            echCurrentGeneratedConfigFile = GeckoRuntimeProvider.traceCurrentGeneratedEchConfigFile(context),
+            runtimeMatchesProviderSingleton = GeckoRuntimeProvider.isCurrentRuntime(runtime)
+        )
+    }
 
     @SuppressLint("WrongConstant")
     private suspend fun fetchCloudflareTrace(

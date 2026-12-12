@@ -4,6 +4,7 @@
   const SESSION_COMMAND_TARGET = "hyper.internal.sessionCommand";
   const NATIVE_APP = "hyperBrowserCatalog";
   const MAX_HTML_CHARS = 2_000_000;
+  const MAX_TRACE_TEXT_CHARS = 16 * 1024;
   const MAX_CONNECT_ATTEMPTS = 7;
   const CONNECT_RETRY_DELAYS_MS = [100, 200, 400, 800, 1200, 1600];
   const runtime = globalThis.browser?.runtime;
@@ -17,10 +18,26 @@
   function handleMessage(rawMessage) {
     const message = rawMessage;
     if (message?.target !== SESSION_COMMAND_TARGET ||
-        typeof message.requestId !== "string" ||
-        message.type !== "catalog.rendered.read") {
+        typeof message.requestId !== "string") {
       return;
     }
+
+    if (message.type === "catalog.trace.read") {
+      if (location.pathname.replace(/\/+$/, "") !== "/cdn-cgi/trace") return;
+      const text = document.body?.innerText ?? document.body?.textContent ?? "";
+      port.postMessage({
+        target: SESSION_COMMAND_TARGET,
+        requestId: message.requestId,
+        ok: true,
+        data: {
+          url: location.href,
+          text: text.slice(0, MAX_TRACE_TEXT_CHARS),
+          truncated: text.length > MAX_TRACE_TEXT_CHARS,
+        },
+      });
+      return;
+    }
+    if (message.type !== "catalog.rendered.read") return;
 
     const fullHtml = document.documentElement?.outerHTML ?? "";
     port.postMessage({

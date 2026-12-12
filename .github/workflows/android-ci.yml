@@ -83,6 +83,7 @@ jobs:
           activity="app/src/main/java/com/example/javbrowser/ech/ui/browser/BrowserActivity.kt"
           search="app/src/main/java/com/example/javbrowser/ech/catalog/UnifiedCatalogSearch.kt"
           renderer="app/src/main/java/com/example/javbrowser/ech/catalog/GeckoRenderedPageFetcher.kt"
+          trace_fetcher="app/src/main/java/com/example/javbrowser/ech/catalog/GeckoSessionCloudflareTraceFetcher.kt"
           bridge="app/src/main/java/com/example/javbrowser/ech/gecko/HyperBridge.kt"
           runtime="app/src/main/java/com/example/javbrowser/ech/gecko/GeckoRuntimeProvider.kt"
           ech_policy="app/src/main/java/com/example/javbrowser/ech/gecko/GeckoEchPolicy.kt"
@@ -96,6 +97,14 @@ jobs:
           grep -F 'app.extensions.installBundledUBlockOrigin()' "$activity"
           grep -F 'GeckoRuntimeProvider.get(context)' "$activity"
           grep -F 'GeckoWebExecutor(runtime)' "$search"
+          grep -F 'GeckoSessionCloudflareTraceFetcher(context.applicationContext, runtime)' "$search"
+          grep -F 'targetUrl = "https://$targetHost/cdn-cgi/trace"' "$search"
+          grep -F 'fetchCloudflareTrace(targetHost, targetUrl, GeckoWebExecutor(runtime))' "$search"
+          grep -F '.usePrivateMode(false)' "$trace_fetcher"
+          grep -F 'site.allows(targetUrl)' "$trace_fetcher"
+          grep -F 'HyperBridge.isCatalogRendererHostAllowed(targetUrl)' "$trace_fetcher"
+          grep -F 'sameTraceEndpoint(currentAllowedUrl!!, finalUrl)' "$trace_fetcher"
+          grep -F 'MAX_TRACE_TEXT_CHARS = 16 * 1024' "$trace_fetcher"
           grep -F 'GeckoRenderedPageFetcher(context.applicationContext, runtime)' "$search"
           grep -F 'withTimeoutOrNull(searchDeadlineMs)' "$search"
           grep -F 'Semaphore(MAX_CONCURRENT_SITE_SEARCHES)' "$search"
@@ -126,6 +135,8 @@ jobs:
           grep -F 'isTrustedCatalogContentScriptPort(port)' "$bridge"
           grep -F 'CATALOG_EXTENSION_LOCATION = "resource://android/assets/catalog-rendered/"' "$bridge"
           grep -F 'message.type !== "catalog.rendered.read"' "$catalog_script"
+          grep -F 'message.type === "catalog.trace.read"' "$catalog_script"
+          grep -F 'if (location.pathname.replace(/\/+$/, "") !== "/cdn-cgi/trace") return;' "$catalog_script"
           grep -F 'hyperBrowserCatalog' "$catalog_script"
           if grep -Fq 'catalog-rendered-content.js' "$extension_manifest"; then
             echo "Catalog renderer must not enable the all-sites browser extension in private sessions" >&2
@@ -164,6 +175,8 @@ jobs:
           assert manifest["content_scripts"][0]["js"] == ["catalog-rendered-content.js"]
           PY
           grep -F 'GeckoEchPolicy.preferences(settings.echEnabled)' "$runtime"
+          grep -F 'getTrustedRecusiveResolverMode()' "$search"
+          grep -F 'nativeRuntimePreferenceReadback' app/src/main/java/com/example/javbrowser/ech/catalog/CatalogSearchDiagnostics.kt
           grep -F 'network.dns.echconfig.fallback_to_origin_when_all_failed: ${!enabled}' "$ech_policy"
           if grep -Eq 'OkHttpClient|\.newCall\(' "$search"; then
             echo "Unified catalog search must not create independent HTTP requests" >&2

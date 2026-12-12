@@ -15,11 +15,35 @@ type SiteResult = {
   items: SearchItem[];
 };
 type SearchResponse = { query: string; normalizedQuery: string; mode: "keyword" | "code"; diagnosticRunId?: string; timedOutSites?: number; results: SiteResult[] };
-type TraceProbeResult = {
-  status: "reported" | "not_supported" | "probe_failed";
+type TraceFields = { h: string; sni: string; http: string; tls: string; colo: string; loc: string; kex: string };
+type TraceRuntimeConfigEvidence = {
+  runtimeMatchesProviderSingleton?: boolean;
+  runtimeSettingsLiveReadback?: { trustedRecursiveResolverModeName?: string };
+  ech?: {
+    runtimeCreationConfigInput?: { preferences?: Record<string, boolean | number | string> } | null;
+    currentGeneratedConfigFile?: { preferences?: Record<string, boolean | number | string> } | null;
+    runtimeCreationInputMatchesCurrentFile?: boolean | null;
+    nativeRuntimePreferenceReadback?: string;
+    negotiatedEchOutcome?: string;
+  };
+};
+type TracePathResult = {
+  status: "reported" | "reported_partial" | "not_supported" | "probe_failed";
   targetHost: string;
+  requestSent?: boolean | null;
+  durationMs?: number;
   reason: string;
-  traceFields?: { sni: string; http: string; tls: string; colo: string; kex: string } | null;
+  traceFields?: TraceFields | null;
+  runtimeConfigEvidence?: TraceRuntimeConfigEvidence;
+};
+type TraceProbeResult = {
+  status: "complete" | "partial";
+  targetHost: string;
+  targetUrl: string;
+  sameTargetUrl: boolean;
+  requestOrder: string[];
+  geckoSession: TracePathResult;
+  geckoWebExecutor: TracePathResult;
 };
 type RankingItem = {
   rank: number | null;
@@ -67,6 +91,30 @@ function statusLabel(status: SiteResult["status"]): string {
     case "unknown": return "结构未识别";
     case "failed": return "连接失败";
   }
+}
+
+function tracePathStatusLabel(result: TracePathResult, path: "session" | "executor"): string {
+  if (result.status === "reported_partial") return "已读取 trace 页面字段（HTTP 状态/响应头不可读）";
+  if (result.status === "reported") return "已验证 Cloudflare trace 响应";
+  if (result.status === "not_supported") return "未验证为可用 trace 响应";
+  return path === "session" ? "GeckoSession 路径失败" : "GeckoWebExecutor 路径失败";
+}
+
+function traceRuntimeSummary(evidence?: TraceRuntimeConfigEvidence): string {
+  if (!evidence) return "Runtime 配置证据不可用。";
+  const mode = evidence.runtimeSettingsLiveReadback?.trustedRecursiveResolverModeName || "unknown";
+  const echEnabled = evidence.ech?.runtimeCreationConfigInput?.preferences?.["network.dns.echconfig.enabled"];
+  const generatedEnabled = evidence.ech?.currentGeneratedConfigFile?.preferences?.["network.dns.echconfig.enabled"];
+  const echInput = typeof echEnabled === "boolean" ? String(echEnabled) : "unknown";
+  const echFile = typeof generatedEnabled === "boolean" ? String(generatedEnabled) : "unknown";
+  const snapshotMatch = evidence.ech?.runtimeCreationInputMatchesCurrentFile === true ? "一致"
+    : evidence.ech?.runtimeCreationInputMatchesCurrentFile === false ? "不同" : "未知";
+  const runtime = evidence.runtimeMatchesProviderSingleton === true ? "共享Runtime"
+    : evidence.runtimeMatchesProviderSingleton === false ? "非当前单例Runtime" : "Runtime未知";
+  const readback = evidence.ech?.nativeRuntimePreferenceReadback === "unavailable_in_GeckoView_151"
+    ? "GeckoView 151 无原生 ECH pref readback"
+    : "ECH 原生回读未知";
+  return `${runtime} · live DoH=${mode} · ECH 创建输入=${echInput} · 当前生成文件=${echFile}（与创建输入${snapshotMatch}）· ${readback}`;
 }
 
 function HomePage() {
@@ -203,12 +251,18 @@ function HomePage() {
       setTraceProbeResults((current) => ({ ...current, [siteId]: result }));
     } catch (error) {
       if (requestId !== searchRequestId.current) return;
+      const targetHost = hostLabel(searchResponse.results.find((result) => result.id === siteId)?.searchUrl || "");
+      const reason = error instanceof Error ? error.message : "Cloudflare trace 双路径测试未能完成。";
       setTraceProbeResults((current) => ({
         ...current,
         [siteId]: {
-          status: "probe_failed",
-          targetHost: hostLabel(searchResponse.results.find((result) => result.id === siteId)?.searchUrl || ""),
-          reason: error instanceof Error ? error.message : "Cloudflare trace 测试未能完成。",
+          status: "partial",
+          targetHost,
+          targetUrl: `https://${targetHost}/cdn-cgi/trace`,
+          sameTargetUrl: true,
+          requestOrder: ["geckoSession", "geckoWebExecutor"],
+          geckoSession: { status: "probe_failed", targetHost, requestSent: false, reason },
+          geckoWebExecutor: { status: "probe_failed", targetHost, requestSent: false, reason },
         },
       }));
     } finally {
@@ -359,7 +413,7 @@ function HomePage() {
               <p className="result-summary">{searchResponse.mode === "code" ? "番号优先匹配" : "关键词搜索"} · 已完成 {searchResponse.results.length - (searchResponse.timedOutSites || 0)}/{searchResponse.results.length} 个站点{searchResponse.timedOutSites ? ` · ${searchResponse.timedOutSites} 个站点到时限后已停止` : ""}</p>
               <div className="diagnostic-export-card">
                 <p>导出文件会包含本次搜索词、各站耗时、HTTP/Gecko 错误和页面识别计数；不会包含 Cookie、页面 HTML、结果标题或结果链接。分享前请确认搜索词可提供。</p>
-                <p>Cloudflare trace 仅在你点击某站按钮后额外发送一次匿名 HTTPS 请求；该站/其 CDN 可见这条连接的出口 IP。结果只属于该站的 <code>/cdn-cgi/trace</code> 请求，不会自动探测，也不改变搜索结果或 ECH 设置。</p>
+                <p>双路径 trace 仅在你点击某站按钮后执行：先用普通非私密 GeckoSession 打开，再由匿名 GeckoWebExecutor 请求同一个 <code>/cdn-cgi/trace</code> URL。Session 使用普通浏览 profile 上下文，可能携带该站点已有 Cookie；目标站/CDN 会看到两条连接的出口 IP。Session 回调不提供 HTTP 状态码和响应头，因此该路径只能报告部分验证结果。普通搜索不会自动探测，也不会改变搜索结果或 ECH 设置。</p>
                 <button className="secondary-button" type="button" onClick={() => void exportSearchDiagnostics()} disabled={!searchResponse.diagnosticRunId || diagnosticExportMessage === "正在打开系统保存位置…"}>
                   {diagnosticExportMessage === "正在打开系统保存位置…" ? "准备导出…" : "导出诊断 JSON"}
                 </button>
@@ -377,16 +431,28 @@ function HomePage() {
                       <div className="result-diagnostic"><span>{result.message}</span><a href={result.searchUrl}>打开原站搜索 ↗</a></div>
                       <div className="trace-probe">
                         <button className="text-button" type="button" onClick={() => void testCloudflareTrace(result.id)} disabled={!searchResponse.diagnosticRunId || traceProbeBusySiteId !== null}>
-                          {traceProbeBusySiteId === result.id ? "正在测试目标站 trace…" : "测试目标站 Cloudflare trace（额外请求）"}
+                          {traceProbeBusySiteId === result.id ? "正在依次测试两条 trace 路径…" : "测试目标站双路径 trace 对照（额外请求）"}
                         </button>
                         {traceProbeResults[result.id] && (
                           <div className="trace-probe-result" role="status">
-                            <strong>{traceProbeResults[result.id].status === "reported" ? "已读取 Cloudflare trace" : traceProbeResults[result.id].status === "not_supported" ? "目标站不支持或未验证为 Cloudflare trace" : "Trace 探测失败"}</strong>
-                            <span>目标主机：{traceProbeResults[result.id].targetHost} · 仅适用于此 trace 请求</span>
-                            {traceProbeResults[result.id].status === "reported" && traceProbeResults[result.id].traceFields && (
-                              <span>SNI={traceProbeResults[result.id].traceFields?.sni} · HTTP={traceProbeResults[result.id].traceFields?.http} · TLS={traceProbeResults[result.id].traceFields?.tls} · colo={traceProbeResults[result.id].traceFields?.colo} · kex={traceProbeResults[result.id].traceFields?.kex}</span>
-                            )}
-                            <span>{traceProbeResults[result.id].reason}</span>
+                            <strong>双路径结果 · {traceProbeResults[result.id].status === "complete" ? "两次请求均已启动" : "存在未启动或失败的路径"}</strong>
+                            <span>目标主机：{traceProbeResults[result.id].targetHost} · 同一 URL：{traceProbeResults[result.id].sameTargetUrl ? traceProbeResults[result.id].targetUrl : "否"} · 顺序：GeckoSession → GeckoWebExecutor</span>
+                            <div className="trace-path-results">
+                              {([
+                                { label: "普通非私密 GeckoSession", kind: "session" as const, value: traceProbeResults[result.id].geckoSession },
+                                { label: "GeckoWebExecutor（匿名）", kind: "executor" as const, value: traceProbeResults[result.id].geckoWebExecutor },
+                              ] as const).map(({ label, kind, value }) => (
+                                <div className="trace-path-card" key={kind}>
+                                  <strong>{label} · {tracePathStatusLabel(value, kind)}</strong>
+                                  <span>已请求：{value.requestSent === null || value.requestSent === undefined ? "未知" : value.requestSent ? "是" : "否"}{value.durationMs !== undefined ? ` · ${value.durationMs} ms` : ""}</span>
+                                  {value.traceFields && (
+                                    <span>h={value.traceFields.h} · SNI={value.traceFields.sni} · HTTP={value.traceFields.http} · TLS={value.traceFields.tls} · colo={value.traceFields.colo} · loc={value.traceFields.loc} · kex={value.traceFields.kex}</span>
+                                  )}
+                                  <span>{traceRuntimeSummary(value.runtimeConfigEvidence)}</span>
+                                  <span>{value.reason}</span>
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         )}
                       </div>

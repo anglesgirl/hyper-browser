@@ -52,6 +52,20 @@ internal object CatalogDiagnosticStore {
         reports[runId] = report.toString(2)
         true
     }
+
+    fun attachCloudflareTraceComparison(runId: String, siteId: String, comparison: JSONObject): Boolean = synchronized(reports) {
+        val report = reports[runId]?.let { JSONObject(it) } ?: return@synchronized false
+        val sites = report.optJSONArray("sites") ?: return@synchronized false
+        val site = (0 until sites.length())
+            .mapNotNull(sites::optJSONObject)
+            .firstOrNull { it.optString("siteId") == siteId }
+            ?: return@synchronized false
+        site.put("cloudflareTraceComparison", comparison)
+        comparison.optJSONObject("geckoSession")?.let { site.put("cloudflareTraceSessionProbe", it) }
+        comparison.optJSONObject("geckoWebExecutor")?.let { site.put("cloudflareTraceProbe", it) }
+        reports[runId] = report.toString(2)
+        true
+    }
 }
 
 internal fun catalogCloudflareTraceProbeState(
@@ -124,10 +138,12 @@ internal fun catalogCloudflareTraceProbeResponse(
 
     evidence.put("traceHost", values["h"])
     val traceFields = JSONObject()
+        .put("h", safeField(values["h"]) ?: targetHost)
         .put("sni", sni)
         .put("http", safeField(values["http"]) ?: "unknown")
         .put("tls", safeField(values["tls"]) ?: "unknown")
         .put("colo", safeField(values["colo"]) ?: "unknown")
+        .put("loc", safeField(values["loc"]) ?: "unknown")
         .put("kex", safeField(values["kex"]) ?: "unknown")
     return JSONObject()
         .put("status", "reported")
@@ -140,6 +156,175 @@ internal fun catalogCloudflareTraceProbeResponse(
         .put("cloudflareEvidence", evidence)
         .put("traceFields", traceFields)
         .put("reason", "Cloudflare trace fields apply only to this additional trace request.")
+}
+
+internal fun catalogCloudflareTraceSessionProbeState(
+    status: String,
+    targetHost: String,
+    requestSent: Boolean?,
+    reason: String
+): JSONObject = JSONObject()
+    .put("status", status)
+    .put("requestSent", requestSent ?: JSONObject.NULL)
+    .put("targetHost", targetHost)
+    .put("requestPath", "/cdn-cgi/trace")
+    .put("source", "regular non-private GeckoSession navigation plus allowlisted catalog content-script text snapshot")
+    .put("sessionMode", "regular_non_private_shared_profile")
+    .put("scope", "trace_request_only; does_not_describe_original_search_fetch")
+    .put("reason", reason)
+    .put("httpStatus", JSONObject.NULL)
+    .put("responseHeadersAvailable", false)
+    .put("traceFields", JSONObject.NULL)
+
+internal fun catalogCloudflareTraceSessionProbeResponse(
+    targetHost: String,
+    finalUrl: String,
+    secure: Boolean?,
+    body: String
+): JSONObject {
+    fun normalizedHost(value: String?): String = value.orEmpty().trim().trimEnd('.').lowercase(Locale.ROOT)
+    fun safeField(value: String?): String? = value?.trim()?.takeIf {
+        it.length in 1..64 && it.matches(Regex("[A-Za-z0-9._/-]+"))
+    }
+
+    val parsedUrl = finalUrl.toHttpUrlOrNull()
+    val finalUrlMatchesTarget = parsedUrl != null && parsedUrl.scheme == "https" &&
+        parsedUrl.host == normalizedHost(targetHost) && parsedUrl.port == 443 &&
+        parsedUrl.username.isEmpty() && parsedUrl.password.isEmpty() &&
+        parsedUrl.encodedPath.trimEnd('/') == "/cdn-cgi/trace" && parsedUrl.query == null
+    val values = body.lineSequence().mapNotNull { line ->
+        val separator = line.indexOf('=')
+        if (separator <= 0) null else line.substring(0, separator).trim() to line.substring(separator + 1).trim()
+    }.toMap()
+    val traceHostMatchesTarget = normalizedHost(values["h"]) == normalizedHost(targetHost)
+    val evidence = JSONObject()
+        .put("httpsSecure", secure ?: "unknown")
+        .put("finalUrlMatchesTargetHostAndPath", finalUrlMatchesTarget)
+        .put("traceHostMatchesTarget", traceHostMatchesTarget)
+        .put("httpStatusAvailable", false)
+        .put("responseHeadersAvailable", false)
+        .put("cloudflareServerHeaderVerified", "unknown")
+        .put("cfRayHeaderVerified", "unknown")
+
+    if (!finalUrlMatchesTarget || secure != true || !traceHostMatchesTarget) {
+        return catalogCloudflareTraceSessionProbeState(
+            "not_supported", targetHost, true,
+            "session 路径未同时验证 HTTPS、最终 /cdn-cgi/trace 地址和 trace 主机字段；未记录 trace 字段。"
+        ).put("cloudflareEvidence", evidence)
+    }
+
+    val sni = safeField(values["sni"])
+    if (sni == null) {
+        return catalogCloudflareTraceSessionProbeState(
+            "not_supported", targetHost, true,
+            "session 已读取目标主机的 HTTPS trace 页面文本，但未提供可读取的 sni 字段。"
+        ).put("cloudflareEvidence", evidence)
+    }
+
+    val traceFields = JSONObject()
+        .put("h", safeField(values["h"]) ?: targetHost)
+        .put("sni", sni)
+        .put("http", safeField(values["http"]) ?: "unknown")
+        .put("tls", safeField(values["tls"]) ?: "unknown")
+        .put("colo", safeField(values["colo"]) ?: "unknown")
+        .put("loc", safeField(values["loc"]) ?: "unknown")
+        .put("kex", safeField(values["kex"]) ?: "unknown")
+    return JSONObject()
+        .put("status", "reported_partial")
+        .put("requestSent", true)
+        .put("targetHost", targetHost)
+        .put("requestPath", "/cdn-cgi/trace")
+        .put("source", "regular non-private GeckoSession navigation plus allowlisted catalog content-script text snapshot")
+        .put("sessionMode", "regular_non_private_shared_profile")
+        .put("scope", "trace_request_only; does_not_describe_original_search_fetch")
+        .put("httpStatus", JSONObject.NULL)
+        .put("responseHeadersAvailable", false)
+        .put("cloudflareEvidence", evidence)
+        .put("traceFields", traceFields)
+        .put("reason", "已读取同域名 trace 页面文本并核对 HTTPS、最终地址及 h 字段；GeckoSession 不提供此响应的 HTTP 状态码和响应头，Cloudflare 响应身份无法按 executor 路径完整验证。")
+}
+
+internal fun catalogRuntimeConfigEvidence(
+    resolverMode: Int,
+    trustedResolverUri: String?,
+    defaultResolverUri: String?,
+    echRuntimeCreationConfigInput: JSONObject?,
+    echCurrentGeneratedConfigFile: JSONObject?,
+    runtimeMatchesProviderSingleton: Boolean
+): JSONObject {
+    fun modeName(value: Int): String = when (value) {
+        0 -> "TRR_MODE_OFF"
+        2 -> "TRR_MODE_FIRST"
+        3 -> "TRR_MODE_ONLY"
+        5 -> "TRR_MODE_DISABLED"
+        else -> "unknown"
+    }
+    fun safeResolverUri(value: String?): String {
+        val parsed = value?.toHttpUrlOrNull() ?: return if (value.isNullOrBlank()) "unset" else "configured_unparseable"
+        return parsed.newBuilder()
+            .username("")
+            .password("")
+            .encodedPath("/")
+            .query(null)
+            .fragment(null)
+            .build()
+            .toString()
+    }
+
+    val runtimeCreation = echRuntimeCreationConfigInput?.let { JSONObject(it.toString()) } ?: JSONObject.NULL
+    val currentConfig = echCurrentGeneratedConfigFile?.let { JSONObject(it.toString()) } ?: JSONObject.NULL
+    val creationPrefs = (runtimeCreation as? JSONObject)?.optJSONObject("preferences")
+    val currentPrefs = (currentConfig as? JSONObject)?.optJSONObject("preferences")
+    val echPreferenceKeys = listOf(
+        "network.dns.native_https_query",
+        "network.dns.echconfig.enabled",
+        "network.dns.http3_echconfig.enabled",
+        "network.dns.force_waiting_https_rr",
+        "network.dns.echconfig.fallback_to_origin_when_all_failed",
+        "security.tls.ech.grease_http3",
+        "security.tls.ech.grease_probability"
+    )
+    val creationMatchesCurrentFile = if (creationPrefs == null || currentPrefs == null) {
+        JSONObject.NULL
+    } else {
+        echPreferenceKeys.all { key -> creationPrefs.opt(key) == currentPrefs.opt(key) }
+    }
+
+    return JSONObject()
+        .put("runtimeMatchesProviderSingleton", runtimeMatchesProviderSingleton)
+        .put("runtimeSettingsLiveReadback", JSONObject()
+            .put("trustedRecursiveResolverModeValue", resolverMode)
+            .put("trustedRecursiveResolverModeName", modeName(resolverMode))
+            .put("trustedRecursiveResolverUriSanitized", safeResolverUri(trustedResolverUri))
+            .put("defaultRecursiveResolverUriSanitized", safeResolverUri(defaultResolverUri)))
+        .put("ech", JSONObject()
+            .put("runtimeCreationConfigInput", runtimeCreation)
+            .put("currentGeneratedConfigFile", currentConfig)
+            .put("runtimeCreationInputMatchesCurrentFile", creationMatchesCurrentFile)
+            .put("nativeRuntimePreferenceReadback", "unavailable_in_GeckoView_151")
+            .put("negotiatedEchOutcome", "unknown")
+            .put("interpretation", "ECH values are the app configuration passed at runtime creation and the current generated config-file snapshot; neither is native Gecko preference readback or proof that this request negotiated ECH."))
+}
+
+internal fun catalogCloudflareTraceComparison(
+    targetHost: String,
+    targetUrl: String,
+    sessionProbe: JSONObject,
+    executorProbe: JSONObject
+): JSONObject {
+    val sessionResult = JSONObject(sessionProbe.toString())
+    val executorResult = JSONObject(executorProbe.toString())
+    val bothRequestsStarted = sessionResult.optBoolean("requestSent") && executorResult.optBoolean("requestSent")
+    return JSONObject()
+        .put("schemaVersion", 1)
+        .put("status", if (bothRequestsStarted) "complete" else "partial")
+        .put("targetHost", targetHost)
+        .put("targetUrl", targetUrl)
+        .put("sameTargetUrl", true)
+        .put("requestOrder", JSONArray().put("geckoSession").put("geckoWebExecutor"))
+        .put("echInterpretation", "Each trace describes only its own /cdn-cgi/trace request; neither is direct evidence of ECH negotiation for the original catalog search request.")
+        .put("geckoSession", sessionResult)
+        .put("geckoWebExecutor", executorResult)
 }
 
 internal fun catalogBuildMetadata(
@@ -257,6 +442,10 @@ internal class CatalogSiteDiagnosticTrace(
         .put("cloudflareTraceProbe", catalogCloudflareTraceProbeState(
             "not_tested", effectiveHost, false,
             "用户尚未启动此站点的单独 Cloudflare trace 测试；搜索过程中不会自动请求。"
+        ))
+        .put("cloudflareTraceSessionProbe", catalogCloudflareTraceSessionProbeState(
+            "not_tested", effectiveHost, false,
+            "用户尚未启动此站点的 GeckoSession trace 测试；搜索过程中不会自动请求。"
         ))
         .put("fetches", fetches)
         .put("parses", parses)

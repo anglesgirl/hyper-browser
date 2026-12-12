@@ -110,6 +110,9 @@ details[open] > summary .result-chevron { transform: rotate(90deg); }
 .trace-probe > button { justify-self: start; min-height: 28px; padding: 0; font-size: 10px; }
 .trace-probe-result { display: grid; gap: 4px; padding: 8px; border: 1px solid #44394e; border-radius: 9px; background: #1c1821; color: #b9acbf; font-size: 9px; line-height: 1.4; overflow-wrap: anywhere; }
 .trace-probe-result strong { color: #dfc3f4; font-size: 10px; }
+.trace-path-results { display: grid; gap: 5px; }
+.trace-path-card { display: grid; gap: 3px; padding: 7px; border: 1px solid #38313f; border-radius: 7px; background: #17141b; }
+.trace-path-card strong { color: #d8c3e9; font-size: 9px; }
 .search-item-list, .ranking-item-list { display: grid; gap: 6px; margin-top: 8px; }
 .search-item, .ranking-item { display: flex; min-width: 0; align-items: center; gap: 9px; padding: 7px; border: 1px solid #302b36; border-radius: 11px; background: #151319; text-decoration: none; }
 .search-item img { flex: 0 0 auto; width: 53px; height: 67px; border-radius: 7px; background: #29242f; object-fit: cover; }

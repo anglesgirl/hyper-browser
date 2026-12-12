@@ -42,12 +42,39 @@ type CatalogSearchResponse = {
   timedOutSites?: number;
   results: CatalogSiteResult[];
 };
-type CatalogTraceProbeResult = {
-  status: "reported" | "not_supported" | "probe_failed";
+type CatalogTraceFields = { h: string; sni: string; http: string; tls: string; colo: string; loc: string; kex: string };
+type TraceRuntimeConfigEvidence = {
+  runtimeMatchesProviderSingleton?: boolean;
+  runtimeSettingsLiveReadback?: {
+    trustedRecursiveResolverModeName?: string;
+    trustedRecursiveResolverUriSanitized?: string;
+    defaultRecursiveResolverUriSanitized?: string;
+  };
+  ech?: {
+    runtimeCreationConfigInput?: { preferences?: Record<string, boolean | number | string> } | null;
+    currentGeneratedConfigFile?: { preferences?: Record<string, boolean | number | string> } | null;
+    runtimeCreationInputMatchesCurrentFile?: boolean | null;
+    nativeRuntimePreferenceReadback?: string;
+    negotiatedEchOutcome?: string;
+  };
+};
+type CatalogTracePathResult = {
+  status: "reported" | "reported_partial" | "not_supported" | "probe_failed";
   targetHost: string;
-  requestSent?: boolean;
+  requestSent?: boolean | null;
+  durationMs?: number;
   reason: string;
-  traceFields?: { sni: string; http: string; tls: string; colo: string; kex: string } | null;
+  traceFields?: CatalogTraceFields | null;
+  runtimeConfigEvidence?: TraceRuntimeConfigEvidence;
+};
+type CatalogTraceProbeResult = {
+  status: "complete" | "partial";
+  targetHost: string;
+  targetUrl: string;
+  sameTargetUrl: boolean;
+  requestOrder: string[];
+  geckoSession: CatalogTracePathResult;
+  geckoWebExecutor: CatalogTracePathResult;
 };
 type SalesRankingItem = {
   rank: number | null;

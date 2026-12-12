@@ -16,24 +16,33 @@ import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebExtensionController
+import org.json.JSONObject
 import java.io.File
 
 object GeckoRuntimeProvider {
     @Volatile
     private var runtime: GeckoRuntime? = null
+    @Volatile
+    private var runtimeCreationEchConfigInput: JSONObject? = null
 
     fun get(context: Context): GeckoRuntime =
         runtime ?: synchronized(this) {
             val appContext = context.applicationContext
             val browserSettings = BrowserProfileStore.loadBrowserSettings(appContext)
+            val configFile = ensureGeckoConfig(appContext, browserSettings)
             runtime ?: GeckoRuntime.create(
                 appContext,
                 geckoRuntimeSettingsBuilder(appContext, browserSettings)
                     .remoteDebuggingEnabled(appContext.isDebuggable())
                     .consoleOutput(appContext.isDebuggable())
-                    .configFilePath(ensureGeckoConfig(appContext, browserSettings).absolutePath)
+                    .configFilePath(configFile.absolutePath)
                     .build()
             ).also { createdRuntime ->
+                runtimeCreationEchConfigInput = JSONObject()
+                    .put("capturedAtEpochMs", System.currentTimeMillis())
+                    .put("configFile", GECKO_CONFIG_FILE)
+                    .put("source", "GeckoRuntime.create config-file input; not native preference readback")
+                    .put("preferences", echPreferencesJson(browserSettings.echEnabled))
                 createdRuntime.setWebNotificationDelegate(
                     BrowserWebNotificationController(appContext)
                 )
@@ -70,6 +79,33 @@ object GeckoRuntimeProvider {
                 runtime = createdRuntime
             }
         }
+
+    fun traceRuntimeCreationEchConfigInput(targetRuntime: GeckoRuntime): JSONObject? {
+        if (targetRuntime !== runtime) return null
+        return runtimeCreationEchConfigInput?.let { JSONObject(it.toString()) }
+    }
+
+    fun isCurrentRuntime(targetRuntime: GeckoRuntime): Boolean = targetRuntime === runtime
+
+    fun traceCurrentGeneratedEchConfigFile(context: Context): JSONObject? {
+        val file = File(context.applicationContext.filesDir, GECKO_CONFIG_FILE)
+        val content = runCatching { file.readText() }.getOrNull() ?: return null
+        val preferences = JSONObject()
+        GECKO_ECH_PREFERENCE_KEYS.forEach { key ->
+            val rawValue = content.lineSequence()
+                .map(String::trim)
+                .firstOrNull { it.startsWith("$key:") }
+                ?.substringAfter(':')
+                ?.trim()
+                ?: return@forEach
+            preferences.put(key, parseConfigPreferenceValue(rawValue))
+        }
+        return JSONObject()
+            .put("capturedAtEpochMs", file.lastModified())
+            .put("configFile", GECKO_CONFIG_FILE)
+            .put("source", "current app-generated config-file snapshot; not Gecko profile readback")
+            .put("preferences", preferences)
+    }
 
     fun applyBrowserSettings(context: Context, settings: BrowserSettings) {
         val appContext = context.applicationContext
@@ -239,10 +275,28 @@ object GeckoRuntimeProvider {
             appendLine("  privacy.baselineFingerprintingProtection: ${settings.strictPrivacyEnabled}")
         }
 
+    private fun echPreferencesJson(enabled: Boolean): JSONObject = JSONObject().apply {
+        GeckoEchPolicy.preferences(enabled).forEach { line ->
+            val separator = line.indexOf(':')
+            if (separator > 0) {
+                put(line.substring(0, separator).trim(), parseConfigPreferenceValue(line.substring(separator + 1).trim()))
+            }
+        }
+    }
+
+    private fun parseConfigPreferenceValue(value: String): Any = when {
+        value.equals("true", ignoreCase = true) -> true
+        value.equals("false", ignoreCase = true) -> false
+        value.toIntOrNull() != null -> value.toInt()
+        value.length >= 2 && value.first() == '"' && value.last() == '"' -> value.substring(1, value.lastIndex)
+        else -> value
+    }
+
     private fun Context.isDebuggable(): Boolean =
         applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     private const val GECKO_CONFIG_FILE = "geckoview-config.yaml"
+    private val GECKO_ECH_PREFERENCE_KEYS = GeckoEchPolicy.preferences(true).map { it.substringBefore(':').trim() }
     private const val GECKO_STATIC_PREFS = """
         media.audioFocus.management: false
         media.suspend-bkgnd-video.enabled: false
