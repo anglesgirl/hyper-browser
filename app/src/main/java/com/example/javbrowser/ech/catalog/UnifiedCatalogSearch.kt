@@ -55,12 +55,11 @@ data class CatalogSearchSite(
     val detailPath: Regex,
     val activeHost: String? = null,
     val domainKey: String = host.removePrefix("www."),
-    /** Prefer browser navigation where this build showed static resets but a usable GeckoSession page. */
+    /** Prefer browser navigation where evidence shows the static transport is unsuitable. */
     val preferRenderedTransport: Boolean = false
 ) {
     val currentHost: String get() = activeHost ?: host
     val homeUrl: String get() = "https://$currentHost/"
-
     fun withCurrentHost(value: String?): CatalogSearchSite = copy(activeHost = value)
 
     fun searchUrlFor(query: String): String {
@@ -169,7 +168,7 @@ object UnifiedCatalogSearch {
             "article a[href], .video-item a[href]", "article, .video-item",
             Regex("/(?:videos?/|zh/(?:[^/]+/)?videos?/)?[^/]+/?", RegexOption.IGNORE_CASE)),
         CatalogSearchSite("7mmtv", "7MMTV", "7mmtv.sx", { "https://7mmtv.sx/zh/searchall_search/all/${path(it)}/1.html" },
-            "a[href*='_content/']", ".video, .item, li, .thumbnail", Regex("/(?:[a-z]+/)?[a-z_]+_content/[0-9]+/[^/]+[.]html", RegexOption.IGNORE_CASE)),
+            "a[href*='_content/']", ".video, .item, li, .thumbnail", Regex("/(?:[a-z]+/)?[a-z_]+_content/[0-9]+/[^/]+[.]html", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("avple", "Avple", "avple.tv", { "https://avple.tv/search?key=${query(it)}" },
             "a[href*='/video/']", ".video-item, .video, .card", Regex("/video/[^/]+/?", RegexOption.IGNORE_CASE)),
         CatalogSearchSite("whos", "Whos.tv", "whos.tv", { "https://whos.tv/result?search=${query(it)}" },

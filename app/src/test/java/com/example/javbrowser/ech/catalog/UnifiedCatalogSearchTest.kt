@@ -267,19 +267,17 @@ class UnifiedCatalogSearchTest {
     }
 
     @Test
-    fun recoverableStaticHttpErrorsFallBackBut7mmTvKeepsItsSuccessfulStaticResults() = runBlocking {
+    fun recoverableStaticHttpErrorsFallBackAnd7mmTvStartsOnRenderedTransport() = runBlocking {
+        val staticSites = Collections.synchronizedSet(mutableSetOf<String>())
         val renderedSites = Collections.synchronizedSet(mutableSetOf<String>())
         val response = UnifiedCatalogSearch.search(
             "jk",
             CatalogPageFetcher { site, url ->
+                staticSites += site.id
                 when (site.id) {
                     "avple" -> CatalogFetchOutcome.Page(403, url, "<html><body>Forbidden</body></html>")
                     "supjav" -> CatalogFetchOutcome.Page(503, url, "<html><body>Unavailable</body></html>")
-                    "7mmtv" -> CatalogFetchOutcome.Page(
-                        200,
-                        url,
-                        "<div class='video'><a href='/zh/av_content/123/jk-result.html'>7MMTV result</a></div>"
-                    )
+                    "7mmtv" -> CatalogFetchOutcome.Page(403, url, "<html><body>Forbidden</body></html>")
                     else -> CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
                 }
             },
@@ -296,6 +294,11 @@ class UnifiedCatalogSearchTest {
                         url,
                         "<article class='post'><h3><a href='/12345.html'>SUPJAV result</a></h3></article>"
                     )
+                    "7mmtv" -> CatalogFetchOutcome.Page(
+                        null,
+                        url,
+                        "<html><title>Just a moment...</title><body>Just a moment...</body></html>"
+                    )
                     else -> CatalogFetchOutcome.Rejected("unexpected rendered fallback")
                 }
             }
@@ -307,9 +310,9 @@ class UnifiedCatalogSearchTest {
 
         assertEquals("results", resultFor("avple").getString("status"))
         assertEquals("results", resultFor("supjav").getString("status"))
-        assertEquals("results", resultFor("7mmtv").getString("status"))
-        assertFalse("7mmtv" in renderedSites)
-        assertEquals(1, resultFor("7mmtv").getJSONArray("items").length())
+        assertEquals("action", resultFor("7mmtv").getString("status"))
+        assertFalse("7mmtv" in staticSites)
+        assertTrue("7mmtv" in renderedSites)
 
         val report = org.json.JSONObject(CatalogDiagnosticStore.get(response.getString("diagnosticRunId"))!!)
         fun siteDiagnostics(id: String) = (0 until report.getJSONArray("sites").length())
@@ -323,9 +326,14 @@ class UnifiedCatalogSearchTest {
         assertEquals("http_error", supjavParses.getJSONObject(0).getString("outcome"))
         assertEquals(503, supjavParses.getJSONObject(0).getInt("httpStatus"))
         assertEquals("results", supjavParses.getJSONObject(1).getString("outcome"))
-        val sevenMmFetches = siteDiagnostics("7mmtv").getJSONArray("fetches")
-        assertEquals(1, sevenMmFetches.length())
+        val sevenMmDiagnostics = siteDiagnostics("7mmtv")
+        val sevenMmFetches = sevenMmDiagnostics.getJSONArray("fetches")
+        assertEquals(2, sevenMmFetches.length())
         assertEquals("static", sevenMmFetches.getJSONObject(0).getString("phase"))
+        assertEquals("skipped", sevenMmFetches.getJSONObject(0).getString("outcome"))
+        assertEquals("rendered", sevenMmFetches.getJSONObject(1).getString("phase"))
+        val sevenMmParses = sevenMmDiagnostics.getJSONArray("parses")
+        assertEquals("verification_required", sevenMmParses.getJSONObject(0).getString("outcome"))
     }
 
     @Test
@@ -490,11 +498,11 @@ class UnifiedCatalogSearchTest {
     }
 
     @Test
-    fun evidenceBackedSitesPreferGeckoSessionWhile7mmTvKeepsStaticResults() = runBlocking {
+    fun evidenceBackedSitesPreferGeckoSessionIncluding7mmTv() = runBlocking {
         val staticSites = Collections.synchronizedSet(mutableSetOf<String>())
         val renderedSites = Collections.synchronizedSet(mutableSetOf<String>())
         val expectedRenderedFirstSites = setOf(
-            "missav", "jable", "avjoy", "avtoday", "whos", "javday", "javrate"
+            "missav", "jable", "avjoy", "avtoday", "whos", "javday", "javrate", "7mmtv"
         )
         val response = UnifiedCatalogSearch.search(
             "jk",
@@ -516,6 +524,12 @@ class UnifiedCatalogSearchTest {
                 renderedSites += site.id
                 if (site.id == "avtoday") {
                     CatalogFetchOutcome.Page(null, url, "<html><title>Just a moment...</title><body>Just a moment...</body></html>")
+                } else if (site.id == "7mmtv") {
+                    CatalogFetchOutcome.Page(
+                        null,
+                        url,
+                        "<div class='video'><a href='/zh/av_content/123/jk-rendered.html'>7MMTV rendered result</a></div>"
+                    )
                 } else {
                     CatalogFetchOutcome.Page(null, url, "<div class='no-results'>No results found</div>")
                 }
@@ -541,8 +555,10 @@ class UnifiedCatalogSearchTest {
             .map { sites.getJSONObject(it) }
             .first { it.getString("siteId") == "7mmtv" }
         val sevenMmFetches = sevenMmDiagnostics.getJSONArray("fetches")
-        assertEquals(1, sevenMmFetches.length())
+        assertEquals(2, sevenMmFetches.length())
         assertEquals("static", sevenMmFetches.getJSONObject(0).getString("phase"))
+        assertEquals("skipped", sevenMmFetches.getJSONObject(0).getString("outcome"))
+        assertEquals("rendered", sevenMmFetches.getJSONObject(1).getString("phase"))
         val missavDiagnostics = (0 until sites.length())
             .map { sites.getJSONObject(it) }
             .first { it.getString("siteId") == "missav" }
