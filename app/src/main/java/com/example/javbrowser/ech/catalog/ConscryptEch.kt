@@ -49,6 +49,9 @@ object ConscryptEch {
     @Volatile
     private var providerInstalled: Boolean? = null
 
+    @Volatile
+    private var platformTrustManager: X509TrustManager? = null
+
     /**
      * Installs Conscrypt as provider #1 if it is not already present.
      * Idempotent; returns true when the Conscrypt provider is available
@@ -74,11 +77,45 @@ object ConscryptEch {
         }
     }
 
+    /**
+     * The delegate must be Android's platform trust manager, never
+     * Conscrypt's own. ensureProvider() inserts Conscrypt at position 1,
+     * so a plain TrustManagerFactory.getInstance(default) afterwards
+     * returns Conscrypt's TrustManagerImpl; its hostname-aware
+     * checkServerTrusted then dereferences a null
+     * x509TrustManagerExtension on device (vc951473: every static fetch
+     * died with that NPE before ECH could be offered). Han1meViewer's
+     * proven stack never installs Conscrypt globally and therefore
+     * always delegates to the platform manager. Resolve explicitly from
+     * a non-Conscrypt provider and cache it.
+     */
     fun systemTrustManager(): X509TrustManager {
-        val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-        factory.init(null as KeyStore?)
-        return factory.trustManagers.filterIsInstance<X509TrustManager>().first()
+        platformTrustManager?.let { return it }
+        synchronized(providerLock) {
+            platformTrustManager?.let { return it }
+            val algorithm = TrustManagerFactory.getDefaultAlgorithm()
+            val providers = Security.getProviders()
+                .filter { !it.name.equals("Conscrypt", ignoreCase = true) }
+            for (provider in providers) {
+                val manager = runCatching {
+                    val factory = TrustManagerFactory.getInstance(algorithm, provider)
+                    factory.init(null as KeyStore?)
+                    factory.trustManagers.filterIsInstance<X509TrustManager>().firstOrNull()
+                }.getOrNull()
+                if (manager != null) {
+                    platformTrustManager = manager
+                    return manager
+                }
+            }
+            val factory = TrustManagerFactory.getInstance(algorithm)
+            factory.init(null as KeyStore?)
+            return factory.trustManagers.filterIsInstance<X509TrustManager>().first()
+                .also { platformTrustManager = it }
+        }
     }
+
+    internal fun isPlatformTrustManager(manager: X509TrustManager): Boolean =
+        !manager.javaClass.name.startsWith("org.conscrypt.")
 
     /**
      * Delegating trust manager whose [getNetworkSecurityPolicy] Conscrypt
@@ -158,8 +195,19 @@ object ConscryptEch {
             } catch (_: NoSuchMethodException) {
                 // Delegate has no hostname-aware overload: fall back to 2-arg (chain check only).
                 delegate.checkServerTrusted(chain, authType)
+            } catch (_: IllegalAccessException) {
+                // Hidden-API overload not callable: chain check still runs;
+                // OkHttp verifies the hostname after the handshake.
+                delegate.checkServerTrusted(chain, authType)
             } catch (e: java.lang.reflect.InvocationTargetException) {
-                throw (e.cause ?: e)
+                val cause = e.cause ?: e
+                if (cause is java.security.cert.CertificateException) throw cause
+                // A delegate whose hostname-aware path is internally broken
+                // (e.g. Conscrypt TM's null x509TrustManagerExtension) must
+                // not kill every handshake: fall back to the chain check.
+                // Certificate failures above still fail closed.
+                Log.w(TAG, "hostname-aware trust check unavailable: ${cause.javaClass.simpleName}")
+                delegate.checkServerTrusted(chain, authType)
             }
         }
 

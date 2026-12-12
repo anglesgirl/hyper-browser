@@ -718,6 +718,61 @@ internal fun catalogPageStructureSummary(
             .put("insideResultLikeRegion", count(resultLikeImageCount)))
 }
 
+/**
+ * Bounded cover-node evidence for recognized cards missing covers:
+ * counts only, from fixed tag/attribute/scheme allowlists. Never stores
+ * attribute values, URLs or page text, so the next device diagnostic can
+ * show whether covers live in img attrs, video posters, picture sources,
+ * inline backgrounds, or nowhere in the snapshot at all.
+ */
+internal fun catalogCoverEvidenceSummary(
+    site: CatalogSearchSite,
+    document: org.jsoup.nodes.Document
+): JSONObject {
+    val cards = document.select(site.card).take(30)
+    val images = cards.flatMap { it.select("img") }
+    val attrs = listOf(
+        "src", "data-src", "data-lazy-src", "data-original", "srcset", "data-srcset", "alt"
+    )
+    fun schemeOf(value: String): String = when {
+        value.isBlank() -> "empty"
+        value.startsWith("https://", true) -> "https"
+        value.startsWith("http://", true) -> "http"
+        value.startsWith("//") -> "protocol_relative"
+        value.startsWith("data:", true) -> "data"
+        value.startsWith("blob:", true) -> "blob"
+        else -> "relative"
+    }
+    val schemes = listOf("https", "http", "protocol_relative", "relative", "data", "blob", "empty")
+    val sourceValues = images.flatMap { img ->
+        listOf("src", "data-src", "data-lazy-src", "data-original")
+            .filter { img.hasAttr(it) }.map { img.attr(it) }
+    }
+    return JSONObject()
+        .put("summaryVersion", 1)
+        .put("cardsScanned", cards.size)
+        .put("cardsWithImg", cards.count { it.selectFirst("img") != null })
+        .put("imgCount", images.size)
+        .put("imgAttrCounts", JSONArray().apply {
+            attrs.forEach { attr ->
+                put(JSONObject().put("attr", attr).put("count", images.count { it.hasAttr(attr) }))
+            }
+        })
+        .put("imgSourceSchemeCounts", JSONArray().apply {
+            schemes.forEach { scheme ->
+                put(JSONObject().put("scheme", scheme)
+                    .put("count", sourceValues.count { schemeOf(it) == scheme }))
+            }
+        })
+        .put("videoPosterCount", cards.sumOf { it.select("video[poster]").size })
+        .put("pictureCount", cards.sumOf { it.select("picture").size })
+        .put("sourceSrcsetCount", cards.sumOf { it.select("source[srcset]").size })
+        .put("inlineBackgroundCount", cards.sumOf { card ->
+            (listOf(card) + card.select("[style]"))
+                .count { it.attr("style").contains("background", ignoreCase = true) }
+        })
+}
+
 /** Recursively sanitizes every diagnostic string value, including fields added in later schema revisions. */
 internal fun redactCatalogDiagnosticJson(value: JSONObject, query: String): JSONObject =
     redactCatalogDiagnosticJson(value, listOf(query))

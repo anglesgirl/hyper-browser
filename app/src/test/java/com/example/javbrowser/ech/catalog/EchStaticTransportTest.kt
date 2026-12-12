@@ -8,6 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetAddress
 import java.net.SocketTimeoutException
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import javax.net.ssl.X509TrustManager
 
 /**
  * Static ECH transport regressions. The 2026-12-12 device report was
@@ -133,5 +136,127 @@ class EchStaticTransportTest {
         val finished = trace.finish("unknown")
         assertEquals("ech_no_config", finished.getString("failureClass"))
         assertFalse(finished.toString().contains("query\""))
+    }
+
+    @Test
+    fun systemTrustManagerIsNeverConscryptsOwn() {
+        // vc951473: Conscrypt inserted at provider #1, then a plain
+        // TrustManagerFactory lookup returned Conscrypt's own manager,
+        // whose hostname-aware check NPE'd on a null
+        // x509TrustManagerExtension for every static fetch.
+        ConscryptEch.ensureProvider()
+        val manager = ConscryptEch.systemTrustManager()
+        assertTrue(ConscryptEch.isPlatformTrustManager(manager))
+    }
+
+    private class BrokenHostnameAwareTrustManager(
+        private val failure: Throwable
+    ) : X509TrustManager {
+        var twoArgCalls = 0
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+            twoArgCalls++
+        }
+        @Suppress("unused")
+        fun checkServerTrusted(
+            chain: Array<out X509Certificate>?,
+            authType: String?,
+            hostname: String?
+        ) {
+            throw failure
+        }
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+    }
+
+    @Test
+    fun policyTrustManagerFallsBackWhenHostnameAwareDelegateIsBroken() {
+        val delegate = BrokenHostnameAwareTrustManager(
+            NullPointerException("x509TrustManagerExtension must not be null")
+        )
+        val policy = ConscryptEch.PolicyTrustManager(delegate) { null }
+        policy.checkServerTrusted(emptyArray(), "RSA", "example.com")
+        assertEquals(1, delegate.twoArgCalls)
+    }
+
+    @Test
+    fun policyTrustManagerStillFailsClosedOnCertificateFailure() {
+        val delegate = BrokenHostnameAwareTrustManager(CertificateException("bad chain"))
+        val policy = ConscryptEch.PolicyTrustManager(delegate) { null }
+        try {
+            policy.checkServerTrusted(emptyArray(), "RSA", "example.com")
+            throw AssertionError("certificate failure must propagate")
+        } catch (expected: CertificateException) {
+            assertEquals(0, delegate.twoArgCalls)
+        }
+    }
+
+    @Test
+    fun echHandshakeFailureKeepsEvidenceAndSpecificClass() {
+        val site = UnifiedCatalogSearch.sites.first { it.id == "pigav" }
+        val trace = CatalogSiteDiagnosticTrace(site, "query", site.searchUrlFor("query"))
+        val error = CatalogEchException(
+            diagnosticStage = "ech_handshake",
+            diagnosticCode = "ech_handshake_failed",
+            message = "静态 ECH 握手失败",
+            cause = NullPointerException("x509TrustManagerExtension must not be null"),
+            transportObservation = CatalogTransportObservation(
+                transport = EchStaticPageFetcher.TRANSPORT_NAME,
+                echOffered = true,
+                echAccepted = false,
+                echConfigSource = "own",
+                echConfigBytes = 71,
+                dohSource = "doh"
+            )
+        )
+        trace.recordFetch(
+            phase = "static",
+            outcome = "error",
+            durationMs = 10,
+            requestedUrl = site.searchUrlFor("query"),
+            message = error.message,
+            error = error,
+            transportObservation = error.transportObservation,
+            diagnosticStage = error.diagnosticStage,
+            diagnosticCode = error.diagnosticCode
+        )
+        val finished = trace.finish("failed")
+        assertEquals("ech_failed", finished.getString("failureClass"))
+        val transport = finished.getJSONArray("fetches").getJSONObject(0)
+            .getJSONObject("transport")
+        assertEquals("conscrypt_ech", transport.getString("transport"))
+        assertEquals("offered", transport.getString("echStatus"))
+        assertEquals("own", transport.getJSONObject("ech").getString("configSource"))
+        assertEquals(71, transport.getJSONObject("ech").getInt("configBytes"))
+    }
+
+    @Test
+    fun coverEvidenceCountsShapesWithoutValues() {
+        val site = UnifiedCatalogSearch.sites.first { it.id == "avjoy" }
+        val document = org.jsoup.Jsoup.parse(
+            """
+            <div class="row content-row">
+              <div class="col-md-6 col-lg-4 col-xl-3">
+                <img src="http://cdn.example/secret-cover.jpg">
+                <div class="content-info"><a href="/video/example-1">Example</a></div>
+              </div>
+              <div class="col-md-6 col-lg-4 col-xl-3">
+                <video poster="https://cdn.example/poster.jpg"></video>
+                <div class="content-info"><a href="/video/example-2">Example 2</a></div>
+              </div>
+            </div>
+            """.trimIndent(),
+            "https://avjoy.me/search/videos/query"
+        )
+        val summary = catalogCoverEvidenceSummary(site, document)
+        assertEquals(2, summary.getInt("cardsScanned"))
+        assertEquals(1, summary.getInt("cardsWithImg"))
+        assertEquals(1, summary.getInt("videoPosterCount"))
+        val schemes = summary.getJSONArray("imgSourceSchemeCounts")
+        val httpCount = (0 until schemes.length())
+            .map { schemes.getJSONObject(it) }
+            .first { it.getString("scheme") == "http" }.getInt("count")
+        assertEquals(1, httpCount)
+        assertFalse(summary.toString().contains("secret-cover"))
+        assertFalse(summary.toString().contains("cdn.example"))
     }
 }

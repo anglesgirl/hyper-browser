@@ -644,6 +644,7 @@ object UnifiedCatalogSearch {
                 requestedUrl = url,
                 message = catalogFailureMessage(error),
                 error = error,
+                transportObservation = (error as? CatalogEchException)?.transportObservation,
                 diagnosticStage = (error as? CatalogEchException)?.diagnosticStage,
                 diagnosticCode = (error as? CatalogEchException)?.diagnosticCode
             )
@@ -677,7 +678,8 @@ object UnifiedCatalogSearch {
             loginDetected: Boolean = false,
             parserErrorType: String? = null,
             itemFieldCounts: JSONObject? = null,
-            pageStructure: JSONObject? = null
+            pageStructure: JSONObject? = null,
+            coverEvidence: JSONObject? = null
         ) {
             trace.recordParse(JSONObject()
                 .put("phase", phase)
@@ -701,6 +703,7 @@ object UnifiedCatalogSearch {
                     parserErrorType?.let { put("parserErrorType", it) }
                     itemFieldCounts?.let { put("itemFieldCounts", it) }
                     pageStructure?.let { put("pageStructure", it) }
+                    coverEvidence?.let { put("coverEvidence", it) }
                 })
         }
 
@@ -813,6 +816,11 @@ object UnifiedCatalogSearch {
                 itemFieldCounts = itemFieldCounts,
                 pageStructure = if (parseOutcome == "unrecognized") {
                     catalogPageStructureSummary(site, pageSite, document)
+                } else null,
+                // Missing covers with recognized cards (AvJoy 0/16 on
+                // vc951473) need node-shape evidence, not guesses.
+                coverEvidence = if (items.any { it.coverUrl.isNullOrBlank() }) {
+                    catalogCoverEvidenceSummary(site, document)
                 } else null
             )
             return when (parseOutcome) {
@@ -945,6 +953,7 @@ object UnifiedCatalogSearch {
                     requestedUrl = url,
                     message = catalogFailureMessage(error),
                     error = error,
+                    transportObservation = (error as? CatalogEchException)?.transportObservation,
                     diagnosticStage = (error as? CatalogEchException)?.diagnosticStage,
                     diagnosticCode = (error as? CatalogEchException)?.diagnosticCode
                 )
@@ -1188,7 +1197,10 @@ object UnifiedCatalogSearch {
         for (img in card.select("img")) {
             for (attr in listOf("data-src", "data-lazy-src", "data-original", "src")) {
                 val value = img.absUrl(attr)
-                if (value.toHttpUrlOrNull()?.scheme == "https") return value
+                // Upstream accepts any http(s) cover URL; rejecting plain
+                // http here dropped every cover on cards whose CDN still
+                // emits http:// image URLs.
+                if (value.toHttpUrlOrNull() != null) return value
             }
             for (attr in listOf("data-srcset", "srcset")) {
                 val first = img.attr(attr).substringBefore(',').trim().substringBefore(' ')
@@ -1197,8 +1209,21 @@ object UnifiedCatalogSearch {
                         runCatching { java.net.URI(base.ifBlank { img.baseUri() }).resolve(first).toString() }
                             .getOrNull().orEmpty()
                     }
-                    if (value.toHttpUrlOrNull()?.scheme == "https") return value
+                    if (value.toHttpUrlOrNull() != null) return value
                 }
+            }
+        }
+        for (video in card.select("video[poster]")) {
+            val value = video.absUrl("poster")
+            if (value.toHttpUrlOrNull() != null) return value
+        }
+        for (source in card.select("picture source[srcset], source[srcset]")) {
+            val first = source.attr("srcset").substringBefore(',').trim().substringBefore(' ')
+            if (first.isNotBlank()) {
+                val value = runCatching {
+                    java.net.URI(source.baseUri()).resolve(first).toString()
+                }.getOrNull().orEmpty()
+                if (value.toHttpUrlOrNull() != null) return value
             }
         }
         // Some sites paint the poster as a div background-image (JAVDAY
@@ -1213,7 +1238,7 @@ object UnifiedCatalogSearch {
             val raw = BACKGROUND_IMAGE_URL.find(element.attr("style"))?.groupValues?.get(1) ?: continue
             val resolved = runCatching { java.net.URI(element.baseUri()).resolve(raw).toString() }
                 .getOrNull() ?: continue
-            if (resolved.toHttpUrlOrNull()?.scheme == "https") return resolved
+            if (resolved.toHttpUrlOrNull() != null) return resolved
         }
         return null
     }

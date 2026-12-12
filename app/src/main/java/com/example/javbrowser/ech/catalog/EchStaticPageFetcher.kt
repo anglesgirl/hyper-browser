@@ -28,8 +28,16 @@ internal class CatalogEchException(
     val diagnosticStage: String,
     val diagnosticCode: String,
     message: String,
-    cause: Throwable? = null
+    cause: Throwable? = null,
+    /** Bounded ECH evidence for diagnostics; present even on failure. */
+    val transportObservation: CatalogTransportObservation? = null
 ) : IOException(message, cause)
+
+/** One failed ECH attempt, carrying its diagnostic evidence into the retry loop. */
+private class EchAttemptException(
+    val transportObservation: CatalogTransportObservation,
+    cause: IOException
+) : IOException(cause.message, cause)
 
 /**
  * Static catalog search over OkHttp + Conscrypt ECH.
@@ -133,6 +141,7 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
         redirectAlias: String?
     ): CatalogFetchOutcome {
         var lastFailure: IOException? = null
+        var lastObservation: CatalogTransportObservation? = null
         repeat(2) { attempt ->
             try {
                 return executeEch(host, url, redirectCount, redirectAlias)
@@ -146,7 +155,9 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
                 return CatalogFetchOutcome.Rejected("搜索页面超过安全读取大小")
             } catch (error: IOException) {
                 if (!coroutineContext.isActive) throw CancellationException("cancelled")
-                lastFailure = error
+                lastFailure = (error as? EchAttemptException)?.cause as? IOException ?: error
+                lastObservation = (error as? EchAttemptException)?.transportObservation
+                    ?: (error as? CatalogEchException)?.transportObservation
                 if (attempt == 0) {
                     EchDoh.invalidate(host)
                     delay(RETRY_DELAY_MS)
@@ -158,7 +169,8 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
             diagnosticStage = "ech_handshake",
             diagnosticCode = echFailureCode(failure),
             message = echFailureMessage(host, failure),
-            cause = failure
+            cause = failure,
+            transportObservation = lastObservation
         )
     }
 
@@ -168,7 +180,32 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
         redirectCount: Int,
         redirectAlias: String?
     ): CatalogFetchOutcome {
-        val records = EchDoh.resolve(host)
+        fun observation(offered: Boolean, accepted: Boolean, configBytes: Int?) =
+            CatalogTransportObservation(
+                transport = TRANSPORT_NAME,
+                echOffered = offered,
+                echAccepted = accepted,
+                echConfigSource = when {
+                    configBytes == null -> null
+                    EchDoh.sourceFor(host).contains("共享") -> "shared"
+                    else -> "own"
+                },
+                echConfigBytes = configBytes,
+                dohSource = EchDoh.sourceFor(host).ifBlank { null }
+            )
+        val records = try {
+            EchDoh.resolve(host)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw CatalogEchException(
+                diagnosticStage = "ech_config",
+                diagnosticCode = "ech_doh_failed",
+                message = "静态 ECH 配置获取失败（DoH 异常），已停止明文请求",
+                cause = error,
+                transportObservation = observation(offered = false, accepted = false, configBytes = null)
+            )
+        }
         val echConfig = records.echConfigList ?: throw CatalogEchException(
             diagnosticStage = "ech_config",
             diagnosticCode = if (records.resolvedViaDoh) "ech_no_config" else "ech_doh_failed",
@@ -176,23 +213,27 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
                 "静态 ECH 无可用配置（$host 未发布 ech 且不在 Cloudflare 边缘），已停止明文请求"
             } else {
                 "静态 ECH 配置获取失败（DoH 未应答），已停止明文请求"
-            }
+            },
+            transportObservation = observation(offered = false, accepted = false, configBytes = null)
         )
         if (records.addresses.isEmpty()) {
             throw CatalogEchException(
                 diagnosticStage = "ech_config",
                 diagnosticCode = "ech_doh_failed",
-                message = "静态 ECH 配置获取失败（DoH 未返回地址），已停止明文请求"
+                message = "静态 ECH 配置获取失败（DoH 未返回地址），已停止明文请求",
+                transportObservation = observation(offered = false, accepted = false, configBytes = echConfig.size)
             )
         }
         val httpClient = try {
             client
-        } catch (error: IllegalStateException) {
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
             throw CatalogEchException(
                 diagnosticStage = "ech_config",
                 diagnosticCode = "ech_provider_unavailable",
                 message = "静态 ECH 引擎不可用，已停止明文请求",
-                cause = error
+                cause = error,
+                transportObservation = observation(offered = false, accepted = false, configBytes = echConfig.size)
             )
         }
         val request = Request.Builder()
@@ -201,6 +242,7 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
             .header("Accept", "text/html,application/xhtml+xml")
             .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
             .build()
+        try {
         httpClient.newCall(request).execute().use { response ->
             val location = response.header("Location")
             if (response.code in REDIRECT_CODES && !location.isNullOrBlank()) {
@@ -209,7 +251,6 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
                 return CatalogFetchOutcome.Redirect(destination)
             }
             val body = response.body?.byteStream()?.use { it.readBoundedText(MAX_BODY_BYTES) }.orEmpty()
-            val dohSource = EchDoh.sourceFor(host)
             return CatalogFetchOutcome.Page(
                 code = response.code,
                 url = url,
@@ -217,19 +258,40 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
                 contentType = response.header("Content-Type"),
                 redirectCount = redirectCount,
                 redirectAlias = redirectAlias,
-                transportObservation = CatalogTransportObservation(
-                    secureConnection = response.handshake != null,
-                    serverCertificateAvailable =
-                        response.handshake?.peerCertificates?.isNotEmpty() == true,
-                    transport = TRANSPORT_NAME,
+                transportObservation = observation(
+                    offered = true,
                     // REQUIRED policy + a received response means the
                     // ECH handshake was accepted; a rejected config
                     // fails the handshake closed instead.
-                    echOffered = true,
-                    echAccepted = true,
-                    echConfigSource = if (dohSource.contains("共享")) "shared" else "own",
-                    echConfigBytes = echConfig.size,
-                    dohSource = dohSource.ifBlank { null }
+                    accepted = true,
+                    configBytes = echConfig.size
+                ).copy(
+                    secureConnection = response.handshake != null,
+                    serverCertificateAvailable =
+                        response.handshake?.peerCertificates?.isNotEmpty() == true
+                )
+            )
+        }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: BodyTooLargeException) {
+            throw error
+        } catch (error: IOException) {
+            throw EchAttemptException(
+                observation(offered = true, accepted = false, configBytes = echConfig.size),
+                error
+            )
+        } catch (error: RuntimeException) {
+            // e.g. the vc951473 trust-manager NPE: deterministic, no retry,
+            // but diagnostics must still carry stage/code/ECH evidence
+            // instead of a generic "failed".
+            throw CatalogEchException(
+                diagnosticStage = "ech_handshake",
+                diagnosticCode = "ech_handshake_failed",
+                message = echFailureMessage(host, error),
+                cause = error,
+                transportObservation = observation(
+                    offered = true, accepted = false, configBytes = echConfig.size
                 )
             )
         }
