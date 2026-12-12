@@ -167,6 +167,16 @@ object EchDoh {
          * only meaningful together with the ech they belong to.
          */
         val echHints: List<InetAddress> = emptyList(),
+        /**
+         * "own" when [echConfigList]'s public_name is the site itself,
+         * "shared" when it is Cloudflare's shared config
+         * (public_name cloudflare-ech.com) — whether it arrived via
+         * the site's own HTTPS record snapshot, a live re-fetch, or
+         * the shared fallback. Null when no config. vc951539 labeled
+         * every 71-byte shared config "own" because labeling keyed off
+         * the dohSource string, which only the fallback path marked.
+         */
+        val echConfigSource: String? = null,
     )
 
     private class CacheEntry(val records: HostRecords, val expiresAtMs: Long)
@@ -328,7 +338,10 @@ object EchDoh {
                             records.addresses
                         }
                         val adopted = HostRecords(
-                            dialAddrs, ech, true, records.dohSource, records.echHints,
+                            dialAddrs, ech, true,
+                            if (isSharedEchConfig(ech)) "${records.dohSource}+共享" else records.dohSource,
+                            records.echHints,
+                            echConfigSource = echConfigSourceOf(ech),
                         )
                         lastDiagnosis[key] = DohDiagnosis(
                             endpoint.name, true, null, true,
@@ -376,6 +389,7 @@ object EchDoh {
                                 val merged = HostRecords(
                                     records.addresses, sharedEch, true,
                                     "${records.dohSource}+共享",
+                                    echConfigSource = "shared",
                                 )
                                 lastDiagnosis[key] = DohDiagnosis(
                                     sharedEndpoint.name, true, null, true,
@@ -788,8 +802,12 @@ object EchDoh {
         return runCatching { String(wire, p, nameLen, Charsets.US_ASCII) }.getOrNull()
     }
 
+    /** "shared" for Cloudflare's shared config, "own" otherwise. */
+    internal fun echConfigSourceOf(wire: ByteArray): String =
+        if (isSharedEchConfig(wire)) "shared" else "own"
+
     /** Whether an ECHConfigList is Cloudflare's shared config. */
-    private fun isSharedEchConfig(wire: ByteArray): Boolean =
+    internal fun isSharedEchConfig(wire: ByteArray): Boolean =
         echPublicName(wire)?.equals(SHARED_ECH_HOST, ignoreCase = true) == true
 
     /**

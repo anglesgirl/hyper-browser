@@ -180,19 +180,22 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
         redirectCount: Int,
         redirectAlias: String?
     ): CatalogFetchOutcome {
-        fun observation(offered: Boolean, accepted: Boolean, configBytes: Int?) =
-            CatalogTransportObservation(
-                transport = TRANSPORT_NAME,
-                echOffered = offered,
-                echAccepted = accepted,
-                echConfigSource = when {
-                    configBytes == null -> null
-                    EchDoh.sourceFor(host).contains("共享") -> "shared"
-                    else -> "own"
-                },
-                echConfigBytes = configBytes,
-                dohSource = EchDoh.sourceFor(host).ifBlank { null }
-            )
+        fun observation(
+            offered: Boolean,
+            accepted: Boolean,
+            configBytes: Int?,
+            configSource: String? = null,
+            dohSource: String? = EchDoh.sourceFor(host).ifBlank { null }
+        ) = CatalogTransportObservation(
+            transport = TRANSPORT_NAME,
+            echOffered = offered,
+            echAccepted = accepted,
+            // Source comes from the resolved records (public_name
+            // based), never inferred from the dohSource label.
+            echConfigSource = if (configBytes == null) null else configSource,
+            echConfigBytes = configBytes,
+            dohSource = dohSource
+        )
         val records = try {
             EchDoh.resolve(host)
         } catch (error: CancellationException) {
@@ -221,7 +224,7 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
                 diagnosticStage = "ech_config",
                 diagnosticCode = "ech_doh_failed",
                 message = "静态 ECH 配置获取失败（DoH 未返回地址），已停止明文请求",
-                transportObservation = observation(offered = false, accepted = false, configBytes = echConfig.size)
+                transportObservation = observation(false, false, echConfig.size, records.echConfigSource, records.dohSource.ifBlank { null })
             )
         }
         val httpClient = try {
@@ -233,7 +236,7 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
                 diagnosticCode = "ech_provider_unavailable",
                 message = "静态 ECH 引擎不可用，已停止明文请求",
                 cause = error,
-                transportObservation = observation(offered = false, accepted = false, configBytes = echConfig.size)
+                transportObservation = observation(false, false, echConfig.size, records.echConfigSource, records.dohSource.ifBlank { null })
             )
         }
         val request = Request.Builder()
@@ -264,7 +267,9 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
                     // ECH handshake was accepted; a rejected config
                     // fails the handshake closed instead.
                     accepted = true,
-                    configBytes = echConfig.size
+                    configBytes = echConfig.size,
+                    configSource = records.echConfigSource,
+                    dohSource = records.dohSource.ifBlank { null }
                 ).copy(
                     secureConnection = response.handshake != null,
                     serverCertificateAvailable =
@@ -278,7 +283,7 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
             throw error
         } catch (error: IOException) {
             throw EchAttemptException(
-                observation(offered = true, accepted = false, configBytes = echConfig.size),
+                observation(true, false, echConfig.size, records.echConfigSource, records.dohSource.ifBlank { null }),
                 error
             )
         } catch (error: RuntimeException) {
@@ -291,7 +296,8 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
                 message = echFailureMessage(host, error),
                 cause = error,
                 transportObservation = observation(
-                    offered = true, accepted = false, configBytes = echConfig.size
+                    true, false, echConfig.size,
+                    records.echConfigSource, records.dohSource.ifBlank { null }
                 )
             )
         }

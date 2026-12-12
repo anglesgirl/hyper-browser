@@ -8,7 +8,7 @@ import org.conscrypt.metrics.CertificateTransparencyVerificationReason
 import java.net.InetAddress
 import java.net.Socket
 import java.security.KeyStore
-import java.security.Security
+import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -21,17 +21,22 @@ import javax.net.ssl.X509TrustManager
  * ConscryptEchForwarder (same provider install, same PolicyTrustManager
  * pattern, same socket-factory hook).
  *
- * How it works:
- *  - Conscrypt is installed as security provider #1, so the Conscrypt
- *    SSLContext is what OkHttp gets.
+ * How it works (aligned 2026-12-13 with Han1meViewer's device-proven
+ * stack after vc951473/vc951539 static handshakes NPE'd on every site):
+ *  - Conscrypt is NOT installed as a global security provider. The
+ *    SSLContext is created from a standalone provider instance
+ *    (SSLContext.getInstance("TLSv1.3", provider)), exactly like
+ *    Han1meViewer. Inserting Conscrypt at provider #1 (the previous
+ *    shape) changed TrustManagerFactory resolution process-wide and
+ *    was one of the diffs against the proven stack.
  *  - Conscrypt reads the [NetworkSecurityPolicy] reflectively, through
  *    [PolicyTrustManager.getNetworkSecurityPolicy], once per host during
  *    the handshake. The policy answers REQUIRED when [EchDoh] has an
  *    ECHConfigList for the host, DISABLED otherwise.
  *  - [EchSocketFactory] is the only createSocket overload OkHttp uses for
  *    HTTPS (Socket, host, port, autoClose). Before OkHttp starts the
- *    handshake it calls [Conscrypt.setEchConfigList] and
- *    [Conscrypt.setHostname] on the fresh socket.
+ *    handshake it calls [Conscrypt.setEchConfigList] on the fresh
+ *    socket (no setHostname, matching Han1meViewer).
  *
  * PROGUARD WARNING: [PolicyTrustManager.getNetworkSecurityPolicy] is
  * reached by Conscrypt via reflection. If R8 strips or renames it,
@@ -47,29 +52,30 @@ object ConscryptEch {
     private val providerLock = Any()
 
     @Volatile
+    private var providerInstance: java.security.Provider? = null
+
+    @Volatile
     private var providerInstalled: Boolean? = null
 
     @Volatile
     private var platformTrustManager: X509TrustManager? = null
 
     /**
-     * Installs Conscrypt as provider #1 if it is not already present.
-     * Idempotent; returns true when the Conscrypt provider is available
-     * afterwards. Callers that cannot run ECH (provider missing) must
-     * fail closed, never fall back to a plaintext OkHttp path for an
-     * ECH-configured host.
+     * Creates the standalone Conscrypt provider instance (never
+     * installed globally). Idempotent; returns true when available.
+     * Callers that cannot run ECH (provider missing) must fail closed,
+     * never fall back to a plaintext OkHttp path for an ECH-configured
+     * host.
      */
     fun ensureProvider(): Boolean {
         providerInstalled?.let { return it }
         synchronized(providerLock) {
             providerInstalled?.let { return it }
             val ok = try {
-                if (Security.getProvider("Conscrypt") == null) {
-                    Security.insertProviderAt(Conscrypt.newProvider(), 1)
-                }
-                Security.getProvider("Conscrypt") != null
+                if (providerInstance == null) providerInstance = Conscrypt.newProvider()
+                providerInstance != null
             } catch (e: Exception) {
-                Log.w(TAG, "Conscrypt provider install failed: ${e.message}")
+                Log.w(TAG, "Conscrypt provider creation failed: ${e.message}")
                 false
             }
             providerInstalled = ok
@@ -77,11 +83,16 @@ object ConscryptEch {
         }
     }
 
+    private fun provider(): java.security.Provider {
+        if (!ensureProvider()) throw IllegalStateException("Conscrypt provider unavailable")
+        return providerInstance ?: throw IllegalStateException("Conscrypt provider unavailable")
+    }
+
     /**
      * The delegate must be Android's platform trust manager, never
-     * Conscrypt's own. ensureProvider() inserts Conscrypt at position 1,
-     * so a plain TrustManagerFactory.getInstance(default) afterwards
-     * returns Conscrypt's TrustManagerImpl; its hostname-aware
+     * Conscrypt's own. The previous shape inserted Conscrypt at
+     * provider #1, so a plain TrustManagerFactory.getInstance(default)
+     * afterwards returned Conscrypt's TrustManagerImpl; its hostname-aware
      * checkServerTrusted then dereferences a null
      * x509TrustManagerExtension on device (vc951473: every static fetch
      * died with that NPE before ECH could be offered). Han1meViewer's
@@ -94,7 +105,7 @@ object ConscryptEch {
         synchronized(providerLock) {
             platformTrustManager?.let { return it }
             val algorithm = TrustManagerFactory.getDefaultAlgorithm()
-            val providers = Security.getProviders()
+            val providers = java.security.Security.getProviders()
                 .filter { !it.name.equals("Conscrypt", ignoreCase = true) }
             for (provider in providers) {
                 val manager = runCatching {
@@ -122,37 +133,38 @@ object ConscryptEch {
      * reflects on during the handshake. Do NOT rename this method or the
      * class: Conscrypt finds it by name, and R8 will happily strip it.
      *
-     * The 3-arg [checkServerTrusted] below is equally reflection-only and
-     * equally mandatory: for a host with domain encryption enabled,
-     * Conscrypt's handshake reflectively looks up
-     * checkServerTrusted(X509Certificate[], String, String) and, not
-     * finding it, fails the handshake with "Domain specific
-     * configurations require that hostname aware checkServerTrusted...
-     * is used" — before any network-dependent step. That is exactly how
-     * every ECH host failed on 2026-10-30 (co3 hit the same failure on
-     * 2026-09-27 and fixed it with this same method). The 2-arg
-     * implementation alone is not enough: the wrapper hides the
-     * delegate's hostname-aware overloads from Conscrypt's reflective
-     * dispatch, so the wrapper must re-expose one.
+     * Deliberately NO 3-arg hostname-aware checkServerTrusted overload:
+     * Han1meViewer's PolicyTrustManager (device-proven ECH accepted,
+     * same Conscrypt 2.7.0, same phone/Android) exposes only the 2-arg
+     * check plus getNetworkSecurityPolicy. The previous hyper-browser
+     * shape added a reflective 3-arg delegate call; aligning to the
+     * proven shape removes that variable from the handshake. OkHttp
+     * still verifies the hostname after the handshake.
      */
     class PolicyTrustManager(
         private val delegate: X509TrustManager,
         private val configForHost: (String) -> ByteArray?,
     ) : X509TrustManager {
 
+        // Hostname parameters MUST stay nullable (Han1meViewer proven
+        // shape): Conscrypt calls these policy methods with a null
+        // hostname during the handshake, and Kotlin's Intrinsics null
+        // check on a non-null String parameter then throws NPE inside
+        // the handshake — vc951539: config offered (71B), every static
+        // site died with NullPointerException before ECH acceptance.
         private val policy = object : NetworkSecurityPolicy {
-            override fun isCertificateTransparencyVerificationRequired(hostname: String): Boolean = false
+            override fun isCertificateTransparencyVerificationRequired(hostname: String?): Boolean = false
 
             override fun getCertificateTransparencyVerificationReason(
-                hostname: String,
+                hostname: String?,
             ): CertificateTransparencyVerificationReason =
                 CertificateTransparencyVerificationReason.UNKNOWN
 
-            override fun getDomainEncryptionMode(hostname: String): DomainEncryptionMode =
-                if (configForHost(hostname) != null) {
-                    DomainEncryptionMode.REQUIRED
-                } else {
-                    DomainEncryptionMode.DISABLED
+            override fun getDomainEncryptionMode(hostname: String?): DomainEncryptionMode =
+                when {
+                    hostname == null -> DomainEncryptionMode.DISABLED
+                    configForHost(hostname) != null -> DomainEncryptionMode.REQUIRED
+                    else -> DomainEncryptionMode.DISABLED
                 }
         }
 
@@ -164,51 +176,6 @@ object ConscryptEch {
 
         override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
             delegate.checkServerTrusted(chain, authType)
-        }
-
-        /**
-         * Conscrypt ECH handshake's reflective hostname-aware check
-         * (ported from co3's proven PolicyTrustManager). Only called via
-         * reflection, hence @Suppress("unused") — and covered by the
-         * ConscryptEch** keep in proguard-rules.pro, so R8 cannot strip
-         * or rename it.
-         */
-        @Suppress("unused")
-        fun checkServerTrusted(
-            chain: Array<out X509Certificate>?,
-            authType: String?,
-            hostname: String?,
-        ) {
-            if (hostname == null) {
-                delegate.checkServerTrusted(chain, authType)
-                return
-            }
-            try {
-                // System TrustManagerImpl's 3-arg overload (hidden API, reflective call).
-                val m = delegate.javaClass.getMethod(
-                    "checkServerTrusted",
-                    Array<X509Certificate>::class.java,
-                    String::class.java,
-                    String::class.java,
-                )
-                m.invoke(delegate, chain, authType, hostname)
-            } catch (_: NoSuchMethodException) {
-                // Delegate has no hostname-aware overload: fall back to 2-arg (chain check only).
-                delegate.checkServerTrusted(chain, authType)
-            } catch (_: IllegalAccessException) {
-                // Hidden-API overload not callable: chain check still runs;
-                // OkHttp verifies the hostname after the handshake.
-                delegate.checkServerTrusted(chain, authType)
-            } catch (e: java.lang.reflect.InvocationTargetException) {
-                val cause = e.cause ?: e
-                if (cause is java.security.cert.CertificateException) throw cause
-                // A delegate whose hostname-aware path is internally broken
-                // (e.g. Conscrypt TM's null x509TrustManagerExtension) must
-                // not kill every handshake: fall back to the chain check.
-                // Certificate failures above still fail closed.
-                runCatching { Log.w(TAG, "hostname-aware trust check unavailable: ${cause.javaClass.simpleName}") }
-                delegate.checkServerTrusted(chain, authType)
-            }
         }
 
         override fun getAcceptedIssuers(): Array<X509Certificate> = delegate.acceptedIssuers
@@ -249,7 +216,9 @@ object ConscryptEch {
         private fun maybeEch(socket: Socket, host: String): Socket {
             if (socket is SSLSocket) {
                 try {
-                    Conscrypt.setHostname(socket, host)
+                    // No Conscrypt.setHostname: Han1meViewer's proven
+                    // factory only injects the ECHConfigList; OkHttp
+                    // sets SNI/hostname on the socket before handshake.
                     val config = configForHost(host)
                     if (config != null) {
                         Conscrypt.setEchConfigList(socket, config)
@@ -273,16 +242,15 @@ object ConscryptEch {
      * provider instead (the shared-ECH rescue client injects the
      * official shared config for every host).
      *
-     * "TLS" (not TLSv1.3-only) on purpose: hosts without an ECH config
-     * must still connect over TLS 1.2 when that is all they offer. ECH
-     * itself requires TLS 1.3, and a REQUIRED policy fails closed when a
-     * configured host cannot negotiate it.
+     * "TLSv1.3" from the standalone provider instance, SecureRandom
+     * passed explicitly — Han1meViewer's exact construction. Static
+     * catalog search is ECH-only/fail-closed, so TLS 1.2-only hosts
+     * are out of scope here (rendered path covers them).
      */
     fun newSslPair(configForHost: (String) -> ByteArray? = { host -> EchDoh.configFor(host) }): Pair<SSLSocketFactory, X509TrustManager> {
-        if (!ensureProvider()) throw IllegalStateException("Conscrypt provider unavailable")
         val trustManager = PolicyTrustManager(systemTrustManager(), configForHost)
-        val context = SSLContext.getInstance("TLS", "Conscrypt")
-        context.init(null, arrayOf(trustManager), null)
+        val context = SSLContext.getInstance("TLSv1.3", provider())
+        context.init(null, arrayOf(trustManager), SecureRandom())
         return EchSocketFactory(context.socketFactory, configForHost) to trustManager
     }
 }

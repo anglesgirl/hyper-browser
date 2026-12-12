@@ -769,13 +769,15 @@ object UnifiedCatalogSearch {
                     .count { emptyMarkerEligible(it) && it.text().length < 200 && EMPTY.matches(it.text().trim()) }
             var validLinksWithoutTitle = 0
             var exactCodeFilteredItems = 0
+            var anchorsRejectedChrome = 0
             val items = anchors.mapNotNull { anchor ->
                 itemFrom(
                     pageSite,
                     anchor,
                     exactCode,
                     onMissingTitle = { validLinksWithoutTitle += 1 },
-                    onExactCodeMismatch = { exactCodeFilteredItems += 1 }
+                    onExactCodeMismatch = { exactCodeFilteredItems += 1 },
+                    onChromeRejected = { anchorsRejectedChrome += 1 }
                 )
             }.distinctBy { it.url }.take(MAX_ITEMS)
             val itemFieldCounts = JSONObject()
@@ -790,6 +792,7 @@ object UnifiedCatalogSearch {
                 .put("itemsWithTags", items.count { it.tags.isNotEmpty() })
                 .put("itemsWithoutTags", items.count { it.tags.isEmpty() })
                 .put("exactCodeFilteredItems", exactCodeFilteredItems)
+                .put("anchorsRejectedChrome", anchorsRejectedChrome)
             // Verification/login/empty wording elsewhere on the page must not
             // discard real result cards (upstream classifier passes hasCards).
             // Only a page with no titled detail cards can be action/empty.
@@ -1090,13 +1093,17 @@ object UnifiedCatalogSearch {
         anchor: Element,
         exactCode: String?,
         onMissingTitle: () -> Unit,
-        onExactCodeMismatch: () -> Unit
+        onExactCodeMismatch: () -> Unit,
+        onChromeRejected: () -> Unit = {}
     ): CatalogSearchItem? {
         if (!UnifiedCatalogSearch.run { site.allows(anchor.absUrl("href")) }) return null
         val url = anchor.absUrl("href").substringBefore('#')
         val path = url.toHttpUrlOrNull()?.encodedPath ?: return null
         if (!site.detailPath.matches(path)) return null
-        if (anchor.parents().any { it.tagName() in setOf("nav", "header", "footer") || it.hasClass("advertisement") }) return null
+        if (isChromeAnchor(anchor)) {
+            onChromeRejected()
+            return null
+        }
         val card = anchor.closest(site.card) ?: nearestResultCard(site, anchor, url) ?: anchor
         // Section headers ("大家都在搜" etc.) are never a video title; skip them
         // and fall through to img alt / link text (upstream SearchHtmlParser).
@@ -1132,7 +1139,7 @@ object UnifiedCatalogSearch {
             }
             code = exactCode
         }
-        val imageUrl = coverUrlFrom(card)
+        val imageUrl = coverUrlFrom(card) ?: coverUrlFromSiblingCard(site, anchor, path)
         // Variant badges live in the card, not necessarily in the title.
         val badgeText = card.select(".badge, .tag, .label, .chip, [class*=badge]")
             .joinToString(" ") { it.text() }
@@ -1155,6 +1162,11 @@ object UnifiedCatalogSearch {
     internal fun catalogSnapshotSignature(site: CatalogSearchSite, html: String, url: String): String? {
         val document = runCatching { Jsoup.parse(html, url) }.getOrNull() ?: return null
         val titledPaths = document.select(site.links).mapNotNull { anchor ->
+            // PigAV vc951539: 16 titled /videos/:slug anchors sat in
+            // page chrome; counting them made the snapshot "ready"
+            // before real cards rendered, then itemFrom rejected
+            // every one. Readiness must use the same chrome rule.
+            if (isChromeAnchor(anchor)) return@mapNotNull null
             val target = anchor.absUrl("href").substringBefore('#')
             val path = target.toHttpUrlOrNull()?.encodedPath ?: return@mapNotNull null
             if (!site.allows(target) || !site.detailPath.matches(path)) return@mapNotNull null
@@ -1190,6 +1202,36 @@ object UnifiedCatalogSearch {
         if (prefix in SLUG_CODE_STOP_WORDS) return null
         return normalizeCode(match.value.trim('/', '-', '_', '.'))
     }
+
+    /**
+     * AvJoy vc951539: 16 cards each carry an https <img>, yet cover
+     * count was 0 — the title anchor (.content-info a) is not inside
+     * the card element that holds the cover, so closest(card) misses
+     * and the anchor itself becomes the "card". When the resolved
+     * card has no cover, walk ancestors and take the cover from a
+     * sibling card element that links to the same detail path.
+     */
+    private fun coverUrlFromSiblingCard(
+        site: CatalogSearchSite,
+        anchor: Element,
+        detailPath: String
+    ): String? {
+        for (ancestor in anchor.parents().take(MAX_CARD_ANCESTOR_DEPTH)) {
+            for (candidate in ancestor.select(site.card)) {
+                val linksSameDetail = candidate.select("a[href]").any { link ->
+                    link.absUrl("href").substringBefore('#')
+                        .toHttpUrlOrNull()?.encodedPath == detailPath
+                }
+                if (linksSameDetail) coverUrlFrom(candidate)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun isChromeAnchor(anchor: Element): Boolean =
+        anchor.parents().any {
+            it.tagName() in setOf("nav", "header", "footer") || it.hasClass("advertisement")
+        }
 
     private fun coverUrlFrom(card: Element): String? {
         // First <img> may be a placeholder/avatar; scan all card images and

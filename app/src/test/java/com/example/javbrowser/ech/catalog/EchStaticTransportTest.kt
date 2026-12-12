@@ -150,45 +150,63 @@ class EchStaticTransportTest {
         assertTrue(ConscryptEch.isPlatformTrustManager(manager))
     }
 
-    private class BrokenHostnameAwareTrustManager(
-        private val failure: Throwable
-    ) : X509TrustManager {
-        var twoArgCalls = 0
-        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-            twoArgCalls++
-        }
-        @Suppress("unused")
-        fun checkServerTrusted(
-            chain: Array<out X509Certificate>?,
-            authType: String?,
-            hostname: String?
-        ) {
-            throw failure
-        }
-        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-    }
-
     @Test
-    fun policyTrustManagerFallsBackWhenHostnameAwareDelegateIsBroken() {
-        val delegate = BrokenHostnameAwareTrustManager(
-            NullPointerException("x509TrustManagerExtension must not be null")
+    fun policyAcceptsNullHostnameLikeProvenStack() {
+        // vc951539: every static handshake NPE'd with config offered.
+        // Han1meViewer's proven NetworkSecurityPolicy takes String?;
+        // Conscrypt calls it with a null hostname during handshake,
+        // and a non-null Kotlin parameter throws via Intrinsics.
+        val delegate = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+        val policy = ConscryptEch.PolicyTrustManager(delegate) { byteArrayOf(1) }
+            .getNetworkSecurityPolicy()
+        assertEquals(
+            org.conscrypt.DomainEncryptionMode.DISABLED,
+            policy.getDomainEncryptionMode(null)
         )
-        val policy = ConscryptEch.PolicyTrustManager(delegate) { null }
-        policy.checkServerTrusted(emptyArray(), "RSA", "example.com")
-        assertEquals(1, delegate.twoArgCalls)
+        assertEquals(
+            org.conscrypt.DomainEncryptionMode.REQUIRED,
+            policy.getDomainEncryptionMode("example.com")
+        )
+        assertFalse(policy.isCertificateTransparencyVerificationRequired(null))
+        assertNotNull(policy.getCertificateTransparencyVerificationReason(null))
     }
 
     @Test
-    fun policyTrustManagerStillFailsClosedOnCertificateFailure() {
-        val delegate = BrokenHostnameAwareTrustManager(CertificateException("bad chain"))
-        val policy = ConscryptEch.PolicyTrustManager(delegate) { null }
-        try {
-            policy.checkServerTrusted(emptyArray(), "RSA", "example.com")
-            throw AssertionError("certificate failure must propagate")
-        } catch (expected: CertificateException) {
-            assertEquals(0, delegate.twoArgCalls)
+    fun policyTrustManagerHasNoHostnameAwareOverloadLikeProvenStack() {
+        // Han1meViewer's device-proven PolicyTrustManager exposes only
+        // the 2-arg check + getNetworkSecurityPolicy.
+        val threeArg = ConscryptEch.PolicyTrustManager::class.java.methods.any {
+            it.name == "checkServerTrusted" && it.parameterCount == 3
         }
+        assertFalse(threeArg)
+    }
+
+    @Test
+    fun sharedConfigIsLabeledSharedByPublicName() {
+        // vc951539: 71-byte shared configs were labeled "own" because
+        // labeling keyed off the dohSource string.
+        val wire = java.util.Base64.getDecoder().decode(sharedEchBase64)
+        assertEquals(71, wire.size)
+        assertTrue(EchDoh.isSharedEchConfig(wire))
+        assertEquals("shared", EchDoh.echConfigSourceOf(wire))
+    }
+
+    @Test
+    fun errorDetailsCarryBoundedStackTopWithoutMessage() {
+        val error = CatalogEchException(
+            diagnosticStage = "ech_handshake",
+            diagnosticCode = "ech_handshake_failed",
+            message = "静态 ECH 握手失败",
+            cause = NullPointerException("secret-detail-must-not-leak")
+        )
+        val details = catalogErrorDetails(error, "query")
+        val stackTop = details.getJSONArray("stackTop")
+        assertTrue(stackTop.length() in 1..6)
+        assertFalse(details.toString().contains("secret-detail-must-not-leak"))
     }
 
     @Test
@@ -250,6 +268,9 @@ class EchStaticTransportTest {
         )
         val summary = catalogCoverEvidenceSummary(site, document)
         assertEquals(2, summary.getInt("cardsScanned"))
+        assertEquals(2, summary.getInt("resultAnchors"))
+        assertEquals(2, summary.getInt("anchorsInsideCard"))
+        assertEquals(0, summary.getInt("anchorsOutsideCard"))
         assertEquals(1, summary.getInt("cardsWithImg"))
         assertEquals(1, summary.getInt("videoPosterCount"))
         val schemes = summary.getJSONArray("imgSourceSchemeCounts")

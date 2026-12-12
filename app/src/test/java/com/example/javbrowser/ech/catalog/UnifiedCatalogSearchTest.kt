@@ -155,6 +155,57 @@ class UnifiedCatalogSearchTest {
     }
 
     @Test
+    fun avjoyCoverRecoveredWhenTitleAnchorSitsOutsideCoverCard() = runBlocking {
+        // vc951539 shape: cards carry https <img src> + alt, titles are
+        // recognized, cover count was 0/16 — the .content-info title
+        // anchor is not inside the cover card element.
+        val response = UnifiedCatalogSearch.search(
+            "catalog sample",
+            CatalogPageFetcher { site, url ->
+                val body = if (site.id == "avjoy") """
+                    <div class="row content-row">
+                      <div class="col-md-6 col-lg-4 col-xl-3">
+                        <a href="/video/avjoy-1"><img src="https://cdn.example/covers/avjoy-1.jpg" alt="FC2-PPV-12345"></a>
+                      </div>
+                      <div class="content-info"><a href="/video/avjoy-1"><span class="content-title">FC2-PPV-12345 中文字幕</span></a></div>
+                      <div class="col-md-6 col-lg-4 col-xl-3">
+                        <a href="/video/avjoy-2"><img src="https://cdn.example/covers/avjoy-2.jpg" alt="plain"></a>
+                      </div>
+                      <div class="content-info"><a href="/video/avjoy-2"><span class="content-title">AvJoy plain clip</span></a></div>
+                    </div>
+                """.trimIndent() else "<div class='no-results'>No results found</div>"
+                CatalogFetchOutcome.Page(200, url, body, contentType = "text/html; charset=utf-8")
+            }
+        )
+        val avjoy = (0 until response.getJSONArray("results").length())
+            .map { response.getJSONArray("results").getJSONObject(it) }
+            .first { it.getString("id") == "avjoy" }
+        assertEquals("results", avjoy.getString("status"))
+        assertEquals(2, avjoy.getJSONArray("items").length())
+        assertTrue(avjoy.getJSONArray("items").getJSONObject(0)
+            .getString("coverUrl").contains("/covers/avjoy-1.jpg"))
+        assertTrue(avjoy.getJSONArray("items").getJSONObject(1)
+            .getString("coverUrl").contains("/covers/avjoy-2.jpg"))
+    }
+
+    @Test
+    fun chromeDetailAnchorsDoNotMakeSnapshotReady() {
+        // PigAV vc951539: titled /videos/:slug anchors in page chrome
+        // made the rendered snapshot look ready before real cards
+        // existed; parse then rejected every anchor.
+        val site = UnifiedCatalogSearch.sites.first { it.id == "pigav" }
+        val html = """
+            <html><body>
+              <footer><ul>
+                <li><a href="/videos/example-1">Example One</a></li>
+                <li><a href="/videos/example-2">Example Two</a></li>
+              </ul></footer>
+            </body></html>
+        """.trimIndent()
+        assertNull(UnifiedCatalogSearch.catalogSnapshotSignature(site, html, "https://pigav.com/search"))
+    }
+
+    @Test
     fun exactCodeSearchCanUseMatchingDetailSlugWithoutTreatingGenericSlugAsCode() = runBlocking {
         val response = UnifiedCatalogSearch.search(
             "FC2 PPV 12345",

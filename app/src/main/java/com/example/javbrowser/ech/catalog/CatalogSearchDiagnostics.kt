@@ -582,6 +582,15 @@ internal fun catalogErrorDetails(error: Throwable, query: String): JSONObject {
         .put("type", error.javaClass.name)
         .put("causeTypes", JSONArray().apply { chain.forEach { put(it.javaClass.name) } })
         .put("summary", redactCatalogText(safeSummary, query).take(240))
+        // Bounded stack evidence: deepest cause, class+method only
+        // (no messages, URLs or page text) so a device NPE can be
+        // located from diagnostics alone. vc951539 carried only the
+        // exception class, which cost a full round-trip.
+        .put("stackTop", JSONArray().apply {
+            chain.lastOrNull()?.stackTrace?.take(6)?.forEach { frame ->
+                put("${frame.className}.${frame.methodName}")
+            }
+        })
     if (geckoError != null) {
         val category = when (geckoError.category) {
             WebRequestError.ERROR_CATEGORY_NETWORK -> "network"
@@ -731,6 +740,8 @@ internal fun catalogCoverEvidenceSummary(
 ): JSONObject {
     val cards = document.select(site.card).take(30)
     val images = cards.flatMap { it.select("img") }
+    val resultAnchors = document.select(site.links)
+    val anchorsInsideCard = resultAnchors.count { it.closest(site.card) != null }
     val attrs = listOf(
         "src", "data-src", "data-lazy-src", "data-original", "srcset", "data-srcset", "alt"
     )
@@ -751,6 +762,9 @@ internal fun catalogCoverEvidenceSummary(
     return JSONObject()
         .put("summaryVersion", 1)
         .put("cardsScanned", cards.size)
+        .put("resultAnchors", resultAnchors.size)
+        .put("anchorsInsideCard", anchorsInsideCard)
+        .put("anchorsOutsideCard", resultAnchors.size - anchorsInsideCard)
         .put("cardsWithImg", cards.count { it.selectFirst("img") != null })
         .put("imgCount", images.size)
         .put("imgAttrCounts", JSONArray().apply {
