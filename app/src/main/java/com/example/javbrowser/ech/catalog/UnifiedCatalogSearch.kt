@@ -53,7 +53,9 @@ data class CatalogSearchSite(
     val card: String,
     val detailPath: Regex,
     val activeHost: String? = null,
-    val domainKey: String = host.removePrefix("www.")
+    val domainKey: String = host.removePrefix("www."),
+    /** Prefer browser navigation where this build showed static resets but a usable GeckoSession page. */
+    val preferRenderedTransport: Boolean = false
 ) {
     val currentHost: String get() = activeHost ?: host
     val homeUrl: String get() = "https://$currentHost/"
@@ -151,17 +153,17 @@ object UnifiedCatalogSearch {
     val sites: List<CatalogSearchSite> = listOf(
         CatalogSearchSite("missav", "MissAV", "missav.ws", { "https://missav.ws/search/${path(it)}" },
             ".thumbnail a[href], .video-item a[href]", ".thumbnail, .video-item",
-            Regex("/(?!(?:search|tags?|categories|category|actresses|actors|makers|genres|login|register)/)(?:[a-z0-9-]{1,16}/)?(?=[a-z0-9-]*[0-9])[a-z0-9]+(?:-[a-z0-9]+)+/?", RegexOption.IGNORE_CASE)),
+            Regex("/(?!(?:search|tags?|categories|category|actresses|actors|makers|genres|login|register)/)(?:[a-z0-9-]{1,16}/)?(?=[a-z0-9-]*[0-9])[a-z0-9]+(?:-[a-z0-9]+)+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("jable", "Jable.TV", "jable.tv", { "https://jable.tv/search/${path(it)}/" },
-            ".video-img-box a[href]", ".video-img-box", Regex("/videos/[^/]+/?", RegexOption.IGNORE_CASE)),
+            ".video-img-box a[href]", ".video-img-box", Regex("/videos/[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("avjoy", "AvJoy", "avjoy.me", { "https://avjoy.me/search/videos/${path(it)}" },
-            ".content-row .content-info a[href]", ".content-row", Regex("/videos?/(?:[0-9]+/)?[^/]+/?", RegexOption.IGNORE_CASE)),
+            ".content-row .content-info a[href]", ".content-row", Regex("/videos?/(?:[0-9]+/)?[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("pigav", "PigAV", "pigav.com", { "https://pigav.com/search?search=${query(it)}&searchTarget=local" },
             ".video-item a[href], .video a[href], .thumbnail a[href], a[href*='/w/'], a[href*='/video/'], a[href*='/videos/']", ".video-item, .video, .thumbnail",
             Regex("/(?:w|videos?)/[^/]+/?", RegexOption.IGNORE_CASE)),
         CatalogSearchSite("avtoday", "AVToday", "avtoday.io", { "https://avtoday.io/search?s=${query(it)}" },
             ".thumbnail a[href], .video-item a[href]", ".thumbnail, .video-item",
-            Regex("/(?:[a-z0-9_-]+/)?videos?/[^/]+/?", RegexOption.IGNORE_CASE)),
+            Regex("/(?:[a-z0-9_-]+/)?videos?/[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("javhd", "JavHDPorn", "www.javhdporn.net", { "https://www.javhdporn.net/?s=${query(it)}" },
             "article a[href], .video-item a[href]", "article, .video-item",
             Regex("/(?:videos?/|zh/(?:[^/]+/)?videos?/)?[^/]+/?", RegexOption.IGNORE_CASE)),
@@ -170,13 +172,13 @@ object UnifiedCatalogSearch {
         CatalogSearchSite("avple", "Avple", "avple.tv", { "https://avple.tv/search?key=${query(it)}" },
             "a[href*='/video/']", ".video-item, .video, .card", Regex("/video/[^/]+/?", RegexOption.IGNORE_CASE)),
         CatalogSearchSite("whos", "Whos.tv", "whos.tv", { "https://whos.tv/result?search=${query(it)}" },
-            "a[href*='/videos/']", ".video-item, .video, .card", Regex("/videos/[^/]+/?", RegexOption.IGNORE_CASE)),
+            "a[href*='/videos/']", ".video-item, .video, .card", Regex("/videos/[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("javday", "JAVDAY", "javday.app", { "https://javday.app/search/wd/${path(it)}/" },
-            "a.videoBox[href]", ".videoBox", Regex("/videos/[^/]+/?", RegexOption.IGNORE_CASE)),
+            "a.videoBox[href]", ".videoBox", Regex("/videos/[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("supjav", "SUPJAV", "supjav.com", { "https://supjav.com/?s=${query(it)}" },
             ".post a.img[href], .post h3 a[href]", ".post", Regex("/(?:zh/|en/|ja/)?[0-9]+\\.html", RegexOption.IGNORE_CASE)),
         CatalogSearchSite("javrate", "JavRate", "www.javrate.com", { "https://www.javrate.com/search/a%E7%89%87/${path(it.lowercase(Locale.ROOT))}/?tab=movie" },
-            ".mgn-item a.movie-card-link[href]", ".mgn-item", Regex("/movie/detail/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\\.html", RegexOption.IGNORE_CASE)),
+            ".mgn-item a.movie-card-link[href]", ".mgn-item", Regex("/movie/detail/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\\.html", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("rou_video", "ROU · 影片", "rou.video", { "https://rou.video/search?q=${query(it)}" },
             "main a.group[href^=/v/]", "a.group", Regex("/v/[A-Za-z0-9_-]+/?")),
         CatalogSearchSite("rou_series", "ROU · 影集", "rou.video", { "https://rou.video/search?q=${query(it)}&tab=series" },
@@ -569,9 +571,22 @@ object UnifiedCatalogSearch {
             )
         }
         if (!site.allows(url)) return result("failed", "搜尋網址不在本站允許網域內")
+        val preferRenderedTransport = site.preferRenderedTransport &&
+            site.currentHost == site.host &&
+            renderedPageFetcher != null
         var staticNetworkFailure: String? = null
         val staticFetchStartedAt = System.nanoTime()
-        val fetched = try {
+        val fetched = if (preferRenderedTransport) {
+            val skipped = CatalogFetchOutcome.Skipped("此站点优先使用 GeckoSession 浏览器请求路径")
+            trace.recordFetch(
+                phase = "static",
+                outcome = skipped.diagnosticName(),
+                durationMs = 0,
+                requestedUrl = url,
+                message = skipped.diagnosticMessage()
+            )
+            null
+        } else try {
             pageFetcher.fetch(site, url).also { outcome ->
                 trace.recordFetch(
                     phase = "static",
@@ -739,7 +754,9 @@ object UnifiedCatalogSearch {
             return finalize(staticResult ?: result("failed", staticNetworkFailure ?: "静态搜索请求失败"))
         }
         val fallbackReason = staticNetworkFailure?.let { "静态搜索请求失败（$it）" }
-            ?: "静态页面未识别结果卡片"
+            ?: if (preferRenderedTransport) null else "静态页面未识别结果卡片"
+        fun withFallbackReason(message: String): String =
+            fallbackReason?.let { "$it；$message" } ?: message
 
         val renderSite = verifiedDomainAlias?.let(site::withCurrentHost) ?: site
         val renderUrl = renderSite.searchUrlFor(term)
@@ -776,37 +793,40 @@ object UnifiedCatalogSearch {
         val finalResult = when (rendered) {
             is CatalogFetchOutcome.Rejected -> result(
                 "failed",
-                "$fallbackReason；Gecko 动态渲染失败：${rendered.message}"
+                withFallbackReason("Gecko 动态渲染失败：${rendered.message}")
             )
             is CatalogFetchOutcome.TimedOut -> result(
                 "failed",
-                "$fallbackReason；Gecko 动态渲染超时：${rendered.message}"
+                withFallbackReason("Gecko 动态渲染超时：${rendered.message}")
             )
             is CatalogFetchOutcome.Skipped -> result(
                 "unknown",
-                "$fallbackReason；${rendered.message}，因此尚不能判断无结果"
+                withFallbackReason("${rendered.message}，因此尚不能判断无结果")
             )
             is CatalogFetchOutcome.Redirect -> result(
                 "failed",
-                "$fallbackReason；Gecko 动态渲染返回了未完成的重定向"
+                withFallbackReason("Gecko 动态渲染返回了未完成的重定向")
             )
             is CatalogFetchOutcome.Page -> {
                 val renderedResult = parsePage(rendered, "动态渲染")
                 when (renderedResult.status) {
                     "unknown" -> result(
                         "unknown",
-                        if (staticNetworkFailure != null) {
-                            "$fallbackReason；动态渲染页面未识别到结果卡片，不能据此判定无结果"
-                        } else {
-                            "静态与动态渲染页面均未识别到结果卡片；页面结构可能已变化，不能据此判定无结果"
+                        when {
+                            staticNetworkFailure != null ->
+                                withFallbackReason("动态渲染页面未识别到结果卡片，不能据此判定无结果")
+                            preferRenderedTransport ->
+                                "Gecko 动态渲染页面未识别到结果卡片；不能据此判定无结果"
+                            else ->
+                                "静态与动态渲染页面均未识别到结果卡片；页面结构可能已变化，不能据此判定无结果"
                         }
                     )
                     "failed" -> result(
                         "failed",
-                        "$fallbackReason；Gecko 动态渲染后仍无法读取：${renderedResult.message}"
+                        withFallbackReason("Gecko 动态渲染后仍无法读取：${renderedResult.message}")
                     )
                     else -> if (staticNetworkFailure != null) {
-                        renderedResult.copy(message = "$fallbackReason；${renderedResult.message}")
+                        renderedResult.copy(message = withFallbackReason(renderedResult.message))
                     } else {
                         renderedResult
                     }

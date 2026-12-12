@@ -346,6 +346,89 @@ class UnifiedCatalogSearchTest {
     }
 
     @Test
+    fun evidenceBackedSitesPreferGeckoSessionWhile7mmTvKeepsStaticResults() = runBlocking {
+        val staticSites = Collections.synchronizedSet(mutableSetOf<String>())
+        val renderedSites = Collections.synchronizedSet(mutableSetOf<String>())
+        val expectedRenderedFirstSites = setOf(
+            "missav", "jable", "avjoy", "avtoday", "whos", "javday", "javrate"
+        )
+        val response = UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { site, url ->
+                assertTrue(site.allows(url))
+                staticSites += site.id
+                if (site.id == "7mmtv") {
+                    CatalogFetchOutcome.Page(
+                        200,
+                        url,
+                        "<div class='video'><a href='/zh/av_content/123/jk-result.html'>7MMTV result</a></div>"
+                    )
+                } else {
+                    CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+                }
+            },
+            CatalogPageFetcher { site, url ->
+                assertTrue(site.allows(url))
+                renderedSites += site.id
+                if (site.id == "avtoday") {
+                    CatalogFetchOutcome.Page(null, url, "<html><title>Just a moment...</title><body>Just a moment...</body></html>")
+                } else {
+                    CatalogFetchOutcome.Page(null, url, "<div class='no-results'>No results found</div>")
+                }
+            }
+        )
+
+        assertEquals(expectedRenderedFirstSites, renderedSites)
+        assertEquals(UnifiedCatalogSearch.sites.map { it.id }.toSet() - expectedRenderedFirstSites, staticSites)
+        val results = response.getJSONArray("results")
+        val sevenMm = (0 until results.length())
+            .map { results.getJSONObject(it) }
+            .first { it.getString("id") == "7mmtv" }
+        val avToday = (0 until results.length())
+            .map { results.getJSONObject(it) }
+            .first { it.getString("id") == "avtoday" }
+        assertEquals("results", sevenMm.getString("status"))
+        assertEquals(1, sevenMm.getJSONArray("items").length())
+        assertEquals("action", avToday.getString("status"))
+
+        val report = org.json.JSONObject(CatalogDiagnosticStore.get(response.getString("diagnosticRunId"))!!)
+        val sites = report.getJSONArray("sites")
+        val sevenMmDiagnostics = (0 until sites.length())
+            .map { sites.getJSONObject(it) }
+            .first { it.getString("siteId") == "7mmtv" }
+        val sevenMmFetches = sevenMmDiagnostics.getJSONArray("fetches")
+        assertEquals(1, sevenMmFetches.length())
+        assertEquals("static", sevenMmFetches.getJSONObject(0).getString("phase"))
+        val missavDiagnostics = (0 until sites.length())
+            .map { sites.getJSONObject(it) }
+            .first { it.getString("siteId") == "missav" }
+        val missavFetches = missavDiagnostics.getJSONArray("fetches")
+        assertEquals("skipped", missavFetches.getJSONObject(0).getString("outcome"))
+        assertEquals("rendered", missavFetches.getJSONObject(1).getString("phase"))
+    }
+
+    @Test
+    fun verifiedAliasDoesNotUseRendererBeforeItsExactHostIsAllowlisted() = runBlocking {
+        val staticJable = AtomicInteger(0)
+        val renderedJable = AtomicInteger(0)
+        UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { site, url ->
+                if (site.id == "jable") staticJable.incrementAndGet()
+                CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+            },
+            CatalogPageFetcher { site, _ ->
+                if (site.id == "jable") renderedJable.incrementAndGet()
+                CatalogFetchOutcome.Skipped("unapproved extension host")
+            },
+            domainOverrides = mapOf("jable.tv" to "jable-new.example")
+        )
+
+        assertEquals(1, staticJable.get())
+        assertEquals(0, renderedJable.get())
+    }
+
+    @Test
     fun staticRequestTimeoutUsesRenderedFallbackAndRemainsExplicit() = runBlocking {
         var renderedWhos = 0
         val response = UnifiedCatalogSearch.search(

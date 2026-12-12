@@ -26,9 +26,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
- * Dynamic-search fallback. It uses a private GeckoSession on the exact runtime
- * used by GeckoWebExecutor, so ECH/DoH policy remains in Gecko and there is no
- * alternate WebView/OkHttp route if Gecko setup or an ECH request fails.
+ * Rendered-search transport and dynamic-search fallback. It uses a private
+ * GeckoSession on the exact runtime used by GeckoWebExecutor, so ECH/DoH policy
+ * remains in Gecko and there is no alternate WebView/OkHttp route.
  *
  * DOM access is requested explicitly over the app's GeckoView WebExtension
  * bridge; the source-scoped content script never sends page content on its own.
