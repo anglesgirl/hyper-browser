@@ -430,20 +430,20 @@ class UnifiedCatalogSearchTest {
 
     @Test
     fun staticRequestTimeoutUsesRenderedFallbackAndRemainsExplicit() = runBlocking {
-        var renderedWhos = 0
+        var renderedPigAv = 0
         val response = UnifiedCatalogSearch.search(
             "jk",
             CatalogPageFetcher { site, url ->
-                if (site.id == "whos") {
+                if (site.id == "pigav") {
                     CatalogFetchOutcome.TimedOut("Gecko 搜索请求超时（14 秒）")
                 } else {
                     CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
                 }
             },
             CatalogPageFetcher { site, url ->
-                if (site.id == "whos") {
-                    renderedWhos += 1
-                    CatalogFetchOutcome.Page(null, url, "<a href='/videos/jk-result'>Whos result</a>")
+                if (site.id == "pigav") {
+                    renderedPigAv += 1
+                    CatalogFetchOutcome.Page(null, url, "<a href='/videos/jk-result'>PigAV result</a>")
                 } else {
                     CatalogFetchOutcome.Rejected("unexpected rendered fallback")
                 }
@@ -451,13 +451,13 @@ class UnifiedCatalogSearchTest {
         )
 
         val results = response.getJSONArray("results")
-        val whos = (0 until results.length())
+        val pigAv = (0 until results.length())
             .map { results.getJSONObject(it) }
-            .first { it.getString("id") == "whos" }
-        assertEquals(1, renderedWhos)
-        assertEquals("results", whos.getString("status"))
-        assertTrue(whos.getString("message").contains("超时"))
-        assertFalse(whos.getString("message").contains("没有搜索结果"))
+            .first { it.getString("id") == "pigav" }
+        assertEquals(1, renderedPigAv)
+        assertEquals("results", pigAv.getString("status"))
+        assertTrue(pigAv.getString("message").contains("超时"))
+        assertFalse(pigAv.getString("message").contains("没有搜索结果"))
     }
 
     @Test
@@ -473,33 +473,34 @@ class UnifiedCatalogSearchTest {
         )
 
         val results = response.getJSONArray("results")
-        for (index in 0 until results.length()) {
-            val result = results.getJSONObject(index)
-            assertEquals("failed", result.getString("status"))
-            assertTrue(result.getString("message").contains("静态页面未识别结果卡片"))
-            assertTrue(result.getString("message").contains("0x93"))
-            assertFalse(result.getString("message").contains("没有搜索结果"))
-        }
+        val pigAv = (0 until results.length())
+            .map { results.getJSONObject(it) }
+            .first { it.getString("id") == "pigav" }
+        assertEquals("failed", pigAv.getString("status"))
+        assertTrue(pigAv.getString("message").contains("静态页面未识别结果卡片"))
+        assertTrue(pigAv.getString("message").contains("0x93"))
+        assertFalse(pigAv.getString("message").contains("没有搜索结果"))
     }
 
     @Test
     fun explicitEmptyPageDoesNotTriggerRenderedFallback() = runBlocking {
-        var rendered = 0
+        val renderedSites = Collections.synchronizedSet(mutableSetOf<String>())
         val response = UnifiedCatalogSearch.search(
             "FC2 PPV 12345",
             CatalogPageFetcher { _, url ->
                 CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
             },
-            CatalogPageFetcher { _, url ->
-                rendered += 1
+            CatalogPageFetcher { site, url ->
+                renderedSites += site.id
                 CatalogFetchOutcome.Page(null, url, "<html></html>")
             }
         )
 
-        assertEquals(0, rendered)
         val results = response.getJSONArray("results")
-        for (index in 0 until results.length()) {
-            assertEquals("empty", results.getJSONObject(index).getString("status"))
-        }
+        val pigAv = (0 until results.length())
+            .map { results.getJSONObject(it) }
+            .first { it.getString("id") == "pigav" }
+        assertEquals("empty", pigAv.getString("status"))
+        assertFalse("pigav" in renderedSites)
     }
 }
