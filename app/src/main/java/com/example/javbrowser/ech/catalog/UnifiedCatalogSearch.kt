@@ -460,8 +460,9 @@ object UnifiedCatalogSearch {
                 .put("startedAtUtc", Instant.ofEpochMilli(startedAt).toString())
                 .put("elapsedMs", ((System.nanoTime() - startedNanos) / 1_000_000).coerceAtLeast(0))
                 .put("search", JSONObject()
-                    .put("query", input)
-                    .put("normalizedQuery", term)
+                    // Diagnostic exports may be shared; never persist user-entered search terms.
+                    .put("query", "{query}")
+                    .put("normalizedQuery", "{query}")
                     .put("mode", mode))
                 .put("build", buildMetadata)
                 .put("runtime", diagnosticEnvironment)

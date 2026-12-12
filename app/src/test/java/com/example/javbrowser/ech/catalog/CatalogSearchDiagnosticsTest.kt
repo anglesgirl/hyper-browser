@@ -44,7 +44,11 @@ class CatalogSearchDiagnosticsTest {
         assertEquals(123456L, build.getLong("versionCode"))
         assertEquals("abcdef0123456789", build.getString("gitCommitSha"))
         assertEquals("48749466826", build.getString("githubActionsRunId"))
-        assertEquals(query, report.getJSONObject("search").getString("query"))
+        val search = report.getJSONObject("search")
+        assertEquals("{query}", search.getString("query"))
+        assertEquals("{query}", search.getString("normalizedQuery"))
+        assertEquals(query, response.getString("query"))
+        assertFalse(reportText.contains(query))
         val sites = report.getJSONArray("sites")
         val avple = (0 until sites.length())
             .map { sites.getJSONObject(it) }
