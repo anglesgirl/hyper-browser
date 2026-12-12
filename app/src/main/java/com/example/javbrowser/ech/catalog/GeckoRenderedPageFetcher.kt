@@ -26,11 +26,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
- * Rendered-search transport and dynamic-search fallback. It uses a
- * shared-profile GeckoSession on the exact runtime used by GeckoWebExecutor,
- * so ECH/DoH policy remains in Gecko and browser cookies (login / Cloudflare
- * clearance the user already earned) are reused, as upstream JavBrowser's
- * WebView search shares CookieManager. No alternate WebView/OkHttp route.
+ * Rendered-search transport and dynamic-search fallback. It uses a private
+ * GeckoSession on the exact runtime used by GeckoWebExecutor, so ECH/DoH policy
+ * remains in Gecko and there is no alternate WebView/OkHttp route. (Upstream
+ * JavBrowser shares WebView cookies; this fork keeps the private-session
+ * boundary, CI-enforced, so verification pages stay user-action.)
  *
  * DOM access is requested explicitly over the app's GeckoView WebExtension
  * bridge; the source-scoped content script never sends page content on its own.
@@ -77,7 +77,7 @@ internal class GeckoRenderedPageFetcher(
         val finished = AtomicBoolean(false)
         val session = GeckoSession(
             GeckoSessionSettings.Builder()
-                .usePrivateMode(false)
+                .usePrivateMode(true)
                 .allowJavascript(true)
                 .build()
         )

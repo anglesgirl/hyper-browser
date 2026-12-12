@@ -525,7 +525,7 @@ object UnifiedCatalogSearch {
             .put("androidRelease", Build.VERSION.RELEASE)
             .put("geckoViewVersion", "151.0.20260525130955")
             .put("staticTransport", "GeckoWebExecutor on the shared GeckoRuntime")
-            .put("renderedTransport", "shared-profile GeckoSession on the same GeckoRuntime (browser cookies reused, as upstream WebView search)")
+            .put("renderedTransport", "private GeckoSession on the same GeckoRuntime")
             .put("anonymousStaticRequests", true)
             .put("dohEnabled", settings.dohEnabled)
             .put("echPreferenceEnabled", settings.echEnabled)
