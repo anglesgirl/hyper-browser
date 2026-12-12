@@ -157,7 +157,7 @@ object UnifiedCatalogSearch {
         CatalogSearchSite("jable", "Jable.TV", "jable.tv", { "https://jable.tv/search/${path(it)}/" },
             ".video-img-box a[href]", ".video-img-box", Regex("/videos/[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("avjoy", "AvJoy", "avjoy.me", { "https://avjoy.me/search/videos/${path(it)}" },
-            ".content-row .content-info a[href]", ".content-row", Regex("/videos?/(?:[0-9]+/)?[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
+            ".content-row .content-info a[href]", ".content-row > .col-md-6.col-lg-4.col-xl-3", Regex("/videos?/(?:[0-9]+/)?[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("pigav", "PigAV", "pigav.com", { "https://pigav.com/search?search=${query(it)}&searchTarget=local" },
             ".video-item a[href], .video a[href], .thumbnail a[href], a[href*='/w/'], a[href*='/video/'], a[href*='/videos/']", ".video-item, .video, .thumbnail",
             Regex("/(?:w|videos?)/[^/]+/?", RegexOption.IGNORE_CASE)),
@@ -172,7 +172,7 @@ object UnifiedCatalogSearch {
         CatalogSearchSite("avple", "Avple", "avple.tv", { "https://avple.tv/search?key=${query(it)}" },
             "a[href*='/video/']", ".video-item, .video, .card", Regex("/video/[^/]+/?", RegexOption.IGNORE_CASE)),
         CatalogSearchSite("whos", "Whos.tv", "whos.tv", { "https://whos.tv/result?search=${query(it)}" },
-            "a[href*='/videos/']", ".video-item, .video, .card", Regex("/videos/[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
+            "a[href*='/videos/']", "a.group.block[href^='/videos/']", Regex("/videos/[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("javday", "JAVDAY", "javday.app", { "https://javday.app/search/wd/${path(it)}/" },
             "a.videoBox[href]", ".videoBox", Regex("/videos/[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("supjav", "SUPJAV", "supjav.com", { "https://supjav.com/?s=${query(it)}" },
@@ -641,7 +641,8 @@ object UnifiedCatalogSearch {
             emptyMarkerCount: Int = 0,
             challengeDetected: Boolean = false,
             loginDetected: Boolean = false,
-            parserErrorType: String? = null
+            parserErrorType: String? = null,
+            itemFieldCounts: JSONObject? = null
         ) {
             trace.recordParse(JSONObject()
                 .put("phase", phase)
@@ -661,7 +662,10 @@ object UnifiedCatalogSearch {
                 .put("explicitEmptyMarkerCount", emptyMarkerCount)
                 .put("challengeDetected", challengeDetected)
                 .put("loginDetected", loginDetected)
-                .apply { parserErrorType?.let { put("parserErrorType", it) } })
+                .apply {
+                    parserErrorType?.let { put("parserErrorType", it) }
+                    itemFieldCounts?.let { put("itemFieldCounts", it) }
+                })
         }
 
         fun parsePage(page: CatalogFetchOutcome.Page, phase: String): CatalogSiteSearchResult {
@@ -728,9 +732,29 @@ object UnifiedCatalogSearch {
                 recordParse(phase, page, "explicitly_empty", parseStartedAt, anchors.size, candidateCardCount, validDetailLinkCount, emptyMarkerCount = emptyMarkerCount)
                 return result("empty", "${phase}页面明确显示没有搜索结果")
             }
+            var validLinksWithoutTitle = 0
+            var exactCodeFilteredItems = 0
             val items = anchors.mapNotNull { anchor ->
-                itemFrom(pageSite, anchor, exactCode)
+                itemFrom(
+                    pageSite,
+                    anchor,
+                    exactCode,
+                    onMissingTitle = { validLinksWithoutTitle += 1 },
+                    onExactCodeMismatch = { exactCodeFilteredItems += 1 }
+                )
             }.distinctBy { it.url }.take(MAX_ITEMS)
+            val itemFieldCounts = JSONObject()
+                .put("recognizedItems", items.size)
+                .put("itemsWithTitle", items.count { it.title.isNotBlank() })
+                .put("itemsWithoutTitle", items.count { it.title.isBlank() })
+                .put("validLinksWithoutTitle", validLinksWithoutTitle)
+                .put("itemsWithCover", items.count { !it.coverUrl.isNullOrBlank() })
+                .put("itemsWithoutCover", items.count { it.coverUrl.isNullOrBlank() })
+                .put("itemsWithCode", items.count { !it.code.isNullOrBlank() })
+                .put("itemsWithoutCode", items.count { it.code.isNullOrBlank() })
+                .put("itemsWithTags", items.count { it.tags.isNotEmpty() })
+                .put("itemsWithoutTags", items.count { it.tags.isEmpty() })
+                .put("exactCodeFilteredItems", exactCodeFilteredItems)
             val parseOutcome = if (items.isNotEmpty()) "results" else "unrecognized"
             recordParse(
                 phase,
@@ -741,7 +765,8 @@ object UnifiedCatalogSearch {
                 candidateCardCount = candidateCardCount,
                 validDetailLinkCount = validDetailLinkCount,
                 recognizedCardCount = items.size,
-                emptyMarkerCount = emptyMarkerCount
+                emptyMarkerCount = emptyMarkerCount,
+                itemFieldCounts = itemFieldCounts
             )
             return when {
                 items.isNotEmpty() -> result("results", "${phase}页面识别到 ${items.size} 条首屏结果", items)
@@ -945,13 +970,19 @@ object UnifiedCatalogSearch {
         return CatalogFetchOutcome.Rejected("原站重定向次数超过安全限制")
     }
 
-    private fun itemFrom(site: CatalogSearchSite, anchor: Element, exactCode: String?): CatalogSearchItem? {
+    private fun itemFrom(
+        site: CatalogSearchSite,
+        anchor: Element,
+        exactCode: String?,
+        onMissingTitle: () -> Unit,
+        onExactCodeMismatch: () -> Unit
+    ): CatalogSearchItem? {
         if (!UnifiedCatalogSearch.run { site.allows(anchor.absUrl("href")) }) return null
         val url = anchor.absUrl("href").substringBefore('#')
         val path = url.toHttpUrlOrNull()?.encodedPath ?: return null
         if (!site.detailPath.matches(path)) return null
         if (anchor.parents().any { it.tagName() in setOf("nav", "header", "footer") || it.hasClass("advertisement") }) return null
-        val card = anchor.closest(site.card) ?: anchor
+        val card = anchor.closest(site.card) ?: nearestResultCard(site, anchor, url) ?: anchor
         val image = card.selectFirst("img")
         val title = sequenceOf(
             anchor.attr("title"),
@@ -959,9 +990,17 @@ object UnifiedCatalogSearch {
             image?.attr("alt").orEmpty(),
             anchor.text()
         ).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-        if (title.isBlank()) return null
-        val code = codeRegex.find(title + " " + url)?.value?.let(::normalizeCode)
-        if (exactCode != null && code != exactCode) return null
+        if (title.isBlank()) {
+            onMissingTitle()
+            return null
+        }
+        val titleCode = codeRegex.find(title)?.value?.let(::normalizeCode)
+        val linkedCode = codeRegex.find(url)?.value?.let(::normalizeCode)
+        val code = titleCode ?: linkedCode?.takeIf { exactCode != null && it == exactCode }
+        if (exactCode != null && code != exactCode) {
+            onExactCodeMismatch()
+            return null
+        }
         val imageUrl = image?.let { img ->
             listOf("data-src", "data-original", "src").map { img.absUrl(it) }
                 .firstOrNull { value -> value.toHttpUrlOrNull()?.scheme == "https" }
@@ -973,6 +1012,31 @@ object UnifiedCatalogSearch {
             if (Regex("(?i)(?<![a-z0-9])4k(?![a-z0-9])").containsMatchIn(evidence)) add("4K")
         }
         return CatalogSearchItem(title.take(240), url, imageUrl, code, tags)
+    }
+
+    private fun nearestResultCard(site: CatalogSearchSite, anchor: Element, detailUrl: String): Element? {
+        val detailPath = detailUrl.toHttpUrlOrNull()?.encodedPath ?: return null
+        return anchor.parents().take(MAX_CARD_ANCESTOR_DEPTH).firstOrNull { candidate ->
+            if (candidate.selectFirst("img") == null) return@firstOrNull false
+            val detailPaths = candidate.select(site.links)
+                .mapNotNull { link ->
+                    val target = link.absUrl("href").substringBefore('#').toHttpUrlOrNull() ?: return@mapNotNull null
+                    target.encodedPath.takeIf {
+                        site.allows(target.toString()) && site.detailPath.matches(it)
+                    }
+                }
+                .distinct()
+            val hasTitleEvidence = candidate.selectFirst(".title, .video-title, .video-name, .content-title, h2, h3, h4") != null ||
+                candidate.select(site.links).any { link ->
+                    val target = link.absUrl("href").substringBefore('#').toHttpUrlOrNull() ?: return@any false
+                    target.encodedPath == detailPath && (
+                        link.attr("title").isNotBlank() ||
+                            link.text().isNotBlank() ||
+                            link.selectFirst("img")?.attr("alt").orEmpty().isNotBlank()
+                        )
+                }
+            detailPaths.size == 1 && detailPaths.single() == detailPath && hasTitleEvidence
+        }
     }
 
     private fun normalizeCode(value: String): String {
@@ -1038,6 +1102,7 @@ object UnifiedCatalogSearch {
     private const val MAX_BODY_BYTES = 2L * 1024 * 1024
     private const val MAX_REDIRECTS = 5
     private const val MAX_ITEMS = 30
+    private const val MAX_CARD_ANCESTOR_DEPTH = 6
     private const val REQUEST_TIMEOUT_MS = 14_000L
     private const val JABLE_RESET_RETRY_DELAY_MS = 250L
     private const val READ_TIMEOUT_MS = 12_000L

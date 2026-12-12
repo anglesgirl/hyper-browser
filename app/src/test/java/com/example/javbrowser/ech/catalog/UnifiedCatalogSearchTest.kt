@@ -65,6 +65,117 @@ class UnifiedCatalogSearchTest {
     }
 
     @Test
+    fun realKeywordIsInsertedIntoEverySiteRouteAndOnlyRedactedInDiagnostics() {
+        val keyword = "双马尾"
+        UnifiedCatalogSearch.sites.forEach { site ->
+            val url = site.searchUrlFor(keyword)
+            assertFalse("${site.id} retained the redaction placeholder", url.contains("%7Bquery%7D"))
+            assertFalse("${site.id} retained a literal template", url.contains("{query}"))
+            assertTrue("${site.id} omitted the encoded query", url.contains("%E5%8F%8C%E9%A9%AC%E5%B0%BE"))
+        }
+
+        val jableUrl = UnifiedCatalogSearch.sites.first { it.id == "jable" }.searchUrlFor(keyword)
+        assertEquals(
+            "https://jable.tv/search/%7Bquery%7D/",
+            redactCatalogUrl(jableUrl, keyword)
+        )
+    }
+
+    @Test
+    fun avjoyWhosAndAvpleExtractPerItemCardFieldsAndReportFieldCounts() = runBlocking {
+        val response = UnifiedCatalogSearch.search(
+            "catalog sample",
+            CatalogPageFetcher { site, url ->
+                val body = when (site.id) {
+                    "avjoy" -> """
+                        <div class="row content-row">
+                          <div class="col-md-6 col-lg-4 col-xl-3">
+                            <div class="thumb-overlay"><img class="img-responsive" src="/covers/avjoy-1.jpg"></div>
+                            <div class="content-info"><a href="/video/avjoy-1"><span class="content-title">FC2-PPV-12345 中文字幕 4K</span></a></div>
+                          </div>
+                          <div class="col-md-6 col-lg-4 col-xl-3">
+                            <div class="thumb-overlay"><img class="img-responsive" src="/covers/avjoy-2.jpg"></div>
+                            <div class="content-info"><a href="/video/avjoy-2"><span class="content-title">AvJoy plain clip</span></a></div>
+                          </div>
+                        </div>
+                    """.trimIndent()
+                    "whos" -> """
+                        <main>
+                          <a class="group block" href="/videos/whos-1"><img src="/covers/whos-1.jpg"><span class="title">FC2 PPV 12345 中文字幕 4K</span></a>
+                          <a class="group block" href="/videos/whos-plain"><img src="/covers/whos-plain.jpg"><span class="title">Whos plain clip</span></a>
+                        </main>
+                    """.trimIndent()
+                    "avple" -> """
+                        <main>
+                          <div class="result-shell">
+                            <div class="media"><a href="/video/avple-1"><img src="/covers/avple-1.jpg"></a></div>
+                            <div class="copy"><a href="/video/avple-1"><span class="title">FC2 PPV 12345 中文字幕 4K</span></a></div>
+                          </div>
+                          <div class="result-shell">
+                            <div class="media"><a href="/video/avple-2"><img src="/covers/avple-2.jpg"></a></div>
+                            <div class="copy"><a href="/video/avple-2"><span class="title">Avple plain clip</span></a></div>
+                          </div>
+                        </main>
+                    """.trimIndent()
+                    else -> "<div class='no-results'>No results found</div>"
+                }
+                CatalogFetchOutcome.Page(200, url, body, contentType = "text/html; charset=utf-8")
+            }
+        )
+
+        fun resultFor(id: String) = (0 until response.getJSONArray("results").length())
+            .map { response.getJSONArray("results").getJSONObject(it) }
+            .first { it.getString("id") == id }
+
+        for (siteId in listOf("avjoy", "whos", "avple")) {
+            val siteResult = resultFor(siteId)
+            assertEquals(siteId, "results", siteResult.getString("status"))
+            assertEquals(siteId, 2, siteResult.getJSONArray("items").length())
+            val first = siteResult.getJSONArray("items").getJSONObject(0)
+            assertTrue(siteId, first.getString("title").contains("FC2"))
+            assertTrue(siteId, first.getString("coverUrl").contains("/covers/"))
+            assertEquals(siteId, "FC2-PPV-12345", first.getString("code"))
+            assertTrue(siteId, first.getJSONArray("tags").length() >= 2)
+            val second = siteResult.getJSONArray("items").getJSONObject(1)
+            assertTrue(siteId, second.getString("title").contains("plain clip"))
+            assertTrue(siteId, second.getString("coverUrl").contains("/covers/"))
+            assertNull(siteId, second.opt("code").takeUnless { it == org.json.JSONObject.NULL })
+            assertEquals(siteId, 0, second.getJSONArray("tags").length())
+        }
+
+        val report = org.json.JSONObject(CatalogDiagnosticStore.get(response.getString("diagnosticRunId"))!!)
+        val sites = report.getJSONArray("sites")
+        val avple = (0 until sites.length()).map { sites.getJSONObject(it) }.first { it.getString("siteId") == "avple" }
+        val fields = avple.getJSONArray("parses").getJSONObject(0).getJSONObject("itemFieldCounts")
+        assertEquals(2, fields.getInt("recognizedItems"))
+        assertEquals(2, fields.getInt("itemsWithTitle"))
+        assertEquals(2, fields.getInt("itemsWithCover"))
+        assertEquals(1, fields.getInt("itemsWithCode"))
+        assertEquals(1, fields.getInt("itemsWithTags"))
+    }
+
+    @Test
+    fun exactCodeSearchCanUseMatchingDetailSlugWithoutTreatingGenericSlugAsCode() = runBlocking {
+        val response = UnifiedCatalogSearch.search(
+            "FC2 PPV 12345",
+            CatalogPageFetcher { site, url ->
+                val body = if (site.id == "avple") {
+                    "<div class='video-item'><a href='/video/fc2-ppv-12345'><span class='title'>Plain clip</span></a></div>"
+                } else {
+                    "<div class='no-results'>No results found</div>"
+                }
+                CatalogFetchOutcome.Page(200, url, body, contentType = "text/html; charset=utf-8")
+            }
+        )
+
+        val avple = (0 until response.getJSONArray("results").length())
+            .map { response.getJSONArray("results").getJSONObject(it) }
+            .first { it.getString("id") == "avple" }
+        assertEquals("results", avple.getString("status"))
+        assertEquals("FC2-PPV-12345", avple.getJSONArray("items").getJSONObject(0).getString("code"))
+    }
+
+    @Test
     fun searchDelegatesEverySiteThroughTheInjectedFetcher() = runBlocking {
         val fetchedSites = Collections.synchronizedSet(mutableSetOf<String>())
         val traceRequests = AtomicInteger(0)
