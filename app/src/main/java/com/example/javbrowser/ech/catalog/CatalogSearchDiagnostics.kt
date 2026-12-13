@@ -497,7 +497,7 @@ internal class CatalogSiteDiagnosticTrace(
      */
     private fun failureClass(status: String): String = when {
         status == "results" -> "results"
-        status == "empty" -> "explicitly_empty"
+        status == "empty" -> "empty"
         "verification_required" in parseOutcomes -> "verification_required"
         "login_required" in parseOutcomes -> "login_required"
         diagnosticStages.any { it == "content_bridge" || it == "extension_initialization" } ||

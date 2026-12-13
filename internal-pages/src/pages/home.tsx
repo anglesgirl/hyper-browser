@@ -94,7 +94,7 @@ function hostLabel(value: string): string {
 function statusLabel(status: SiteResult["status"]): string {
   switch (status) {
     case "results": return "已取得";
-    case "empty": return "原站无结果";
+    case "empty": return "无结果";
     case "action": return "需要验证/登录";
     case "unknown": return "结构未识别";
     case "failed": return "连接失败";
@@ -603,7 +603,7 @@ function HomePage() {
       )}
 
       <footer className="home-footer">
-        <span>搜索结果直接来自各站首屏；“页面结构未识别”与“原站明确无结果”会分开标记。</span>
+        <span>搜索结果直接来自各站首屏；无结果的站点会单独标记，部分站点不支持中文，可换英文或番号试试。</span>
       </footer>
     </main>
   );

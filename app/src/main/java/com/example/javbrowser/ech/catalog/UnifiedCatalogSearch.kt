@@ -767,7 +767,8 @@ object UnifiedCatalogSearch {
             parserErrorType: String? = null,
             itemFieldCounts: JSONObject? = null,
             pageStructure: JSONObject? = null,
-            coverEvidence: JSONObject? = null
+            coverEvidence: JSONObject? = null,
+            noResultsEvidence: JSONObject? = null
         ) {
             trace.recordParse(JSONObject()
                 .put("phase", phase)
@@ -792,6 +793,7 @@ object UnifiedCatalogSearch {
                     itemFieldCounts?.let { put("itemFieldCounts", it) }
                     pageStructure?.let { put("pageStructure", it) }
                     coverEvidence?.let { put("coverEvidence", it) }
+                    noResultsEvidence?.let { put("noResultsEvidence", it) }
                 })
         }
 
@@ -881,6 +883,34 @@ object UnifiedCatalogSearch {
                 .put("itemsWithoutTags", items.count { it.tags.isEmpty() })
                 .put("exactCodeFilteredItems", exactCodeFilteredItems)
                 .put("anchorsRejectedChrome", anchorsRejectedChrome)
+            // Whole-page anchor evidence, not just the result selector: a
+            // site that does not support Chinese search answers a Chinese
+            // query with a full page (nav + tag cloud / empty list) that
+            // simply contains no detail links. That is "no results", not a
+            // parser/structure failure, and must not be reported as one.
+            // A JS shell (few elements, almost no same-site anchors) and a
+            // real structure change (card containers or detail links are
+            // present but the selector no longer matches) stay unrecognized.
+            val allowedAnchorPaths = document.select("a[href]").mapNotNull { anchor ->
+                val target = anchor.absUrl("href")
+                target.toHttpUrlOrNull()?.encodedPath?.takeIf { pageSite.allows(target) }
+            }
+            val detailAnchorCount = allowedAnchorPaths.count { site.detailPath.matches(it) }
+            val tagAnchorCount = allowedAnchorPaths.count {
+                it.contains("/tags/", ignoreCase = true) || it.contains("/tag/", ignoreCase = true)
+            }
+            val elementCount = document.allElements.size
+            val noResultsPage = candidateCardCount == 0 &&
+                validDetailLinkCount == 0 &&
+                detailAnchorCount == 0 &&
+                allowedAnchorPaths.size >= NO_RESULTS_MIN_ANCHORS &&
+                elementCount >= NO_RESULTS_MIN_ELEMENTS
+            val noResultsEvidence = JSONObject()
+                .put("elementCount", elementCount)
+                .put("allowlistedAnchorCount", allowedAnchorPaths.size)
+                .put("detailAnchorCount", detailAnchorCount)
+                .put("tagAnchorCount", tagAnchorCount)
+                .put("candidateCardCount", candidateCardCount)
             // Verification/login/empty wording elsewhere on the page must not
             // discard real result cards (upstream classifier passes hasCards).
             // Only a page with no titled detail cards can be action/empty.
@@ -890,6 +920,7 @@ object UnifiedCatalogSearch {
                 titledCardCount == 0 && challengeDetected -> "verification_required"
                 titledCardCount == 0 && loginDetected -> "login_required"
                 titledCardCount == 0 && emptyMarkerCount > 0 -> "explicitly_empty"
+                titledCardCount == 0 && noResultsPage -> "no_results"
                 else -> "unrecognized"
             }
             recordParse(
@@ -905,8 +936,13 @@ object UnifiedCatalogSearch {
                 challengeDetected = challengeDetected,
                 loginDetected = loginDetected,
                 itemFieldCounts = itemFieldCounts,
-                pageStructure = if (parseOutcome == "unrecognized") {
+                // Keep the structure evidence for no_results too, so the
+                // empty verdict stays auditable from diagnostics alone.
+                pageStructure = if (parseOutcome == "unrecognized" || parseOutcome == "no_results") {
                     catalogPageStructureSummary(site, pageSite, document)
+                } else null,
+                noResultsEvidence = if (parseOutcome == "no_results" || parseOutcome == "unrecognized") {
+                    noResultsEvidence
                 } else null,
                 // Missing covers with recognized cards (AvJoy 0/16 on
                 // vc951473) need node-shape evidence, not guesses.
@@ -919,7 +955,8 @@ object UnifiedCatalogSearch {
                 "verification_required" ->
                     result("action", "${phase}页面要求验证；请打开原站完成验证，不能将其误报为无结果")
                 "login_required" -> result("action", "${phase}页面要求登录，尚未取得结果")
-                "explicitly_empty" -> result("empty", "${phase}页面明确显示没有搜索结果")
+                "explicitly_empty", "no_results" ->
+                    result("empty", "无结果（该站可能不支持中文，换英文或番号试试）")
                 else -> result("unknown", "${phase}页面未识别到结果卡片；不能据此判定无结果")
             }
         }
@@ -1470,6 +1507,11 @@ object UnifiedCatalogSearch {
     private const val MAX_BODY_BYTES = 2L * 1024 * 1024
     private const val MAX_REDIRECTS = 5
     private const val MAX_ITEMS = 30
+    // A full server-rendered page (nav/tag cloud/empty list) vs a JS shell:
+    // device evidence avple tag cloud = 184 elements / 41 same-site anchors,
+    // pigav static shell = 79 / 0, javrate rendered shell = 22 / 0.
+    private const val NO_RESULTS_MIN_ELEMENTS = 80
+    private const val NO_RESULTS_MIN_ANCHORS = 10
     private const val MAX_CARD_ANCESTOR_DEPTH = 6
     private const val REQUEST_TIMEOUT_MS = 14_000L
     private const val JABLE_RESET_RETRY_DELAY_MS = 250L

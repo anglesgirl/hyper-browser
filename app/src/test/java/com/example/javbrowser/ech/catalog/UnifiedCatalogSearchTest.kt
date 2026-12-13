@@ -1203,4 +1203,91 @@ class UnifiedCatalogSearchTest {
             GeckoRenderedPageFetcher.snapshotShouldFinish("cards:a", false, 0, false)
         )
     }
+
+    @Test
+    fun chineseUnsupportedTagCloudPageIsEmptyNotUnrecognized() = runBlocking {
+        // avple vc952248: Chinese query answered with a full tag-cloud
+        // page (184 elements, 41 same-site anchors, 27 /tags/ links, zero
+        // /video/ detail links). That is no-results, not a structure error.
+        val tagLinks = (1..27).joinToString("") { "<a href='/tags/1/2/tag$it'>tag$it</a>" }
+        val navLinks = (1..14).joinToString("") { "<a href='/category$it'>nav$it</a>" }
+        val filler = (1..60).joinToString("") { "<div><span>x</span></div>" }
+        val response = UnifiedCatalogSearch.search(
+            "中文关键词",
+            CatalogPageFetcher { site, url ->
+                val body = if (site.id == "avple") {
+                    "<html><body><header>$navLinks</header><main>$tagLinks$filler</main></body></html>"
+                } else {
+                    "<div class='no-results'>No results found</div>"
+                }
+                CatalogFetchOutcome.Page(200, url, body)
+            }
+        )
+        val results = response.getJSONArray("results")
+        val avple = (0 until results.length())
+            .map { results.getJSONObject(it) }
+            .first { it.getString("id") == "avple" }
+        assertEquals("empty", avple.getString("status"))
+        assertTrue(avple.getString("message").contains("不支持中文"))
+        val report = org.json.JSONObject(CatalogDiagnosticStore.get(response.getString("diagnosticRunId"))!!)
+        val sites = report.getJSONArray("sites")
+        val avpleDiag = (0 until sites.length())
+            .map { sites.getJSONObject(it) }
+            .first { it.getString("siteId") == "avple" }
+        assertEquals("empty", avpleDiag.getString("failureClass"))
+        val parse = avpleDiag.getJSONArray("parses").getJSONObject(0)
+        assertEquals("no_results", parse.getString("outcome"))
+        assertTrue(parse.has("pageStructure"))
+        assertEquals(27, parse.getJSONObject("noResultsEvidence").getInt("tagAnchorCount"))
+        assertEquals(0, parse.getJSONObject("noResultsEvidence").getInt("detailAnchorCount"))
+    }
+
+    @Test
+    fun cardContainersWithoutDetailLinksStayUnrecognized() = runBlocking {
+        // Real structure change: card containers exist but their links no
+        // longer match the detail path. Must not be relabeled no-results.
+        val cards = (1..12).joinToString("") {
+            "<div class='video-item'><a href='/watch-new/$it'><span>title $it</span></a></div>"
+        }
+        val navLinks = (1..14).joinToString("") { "<a href='/category$it'>nav$it</a>" }
+        val filler = (1..60).joinToString("") { "<div><span>x</span></div>" }
+        val response = UnifiedCatalogSearch.search(
+            "中文关键词",
+            CatalogPageFetcher { site, url ->
+                val body = if (site.id == "avple") {
+                    "<html><body><header>$navLinks</header><main>$cards$filler</main></body></html>"
+                } else {
+                    "<div class='no-results'>No results found</div>"
+                }
+                CatalogFetchOutcome.Page(200, url, body)
+            }
+        )
+        val results = response.getJSONArray("results")
+        val avple = (0 until results.length())
+            .map { results.getJSONObject(it) }
+            .first { it.getString("id") == "avple" }
+        assertEquals("unknown", avple.getString("status"))
+    }
+
+    @Test
+    fun jsShellPageStaysUnrecognizedNotEmpty() = runBlocking {
+        // Shell DOM (few elements, no same-site anchors) is not evidence
+        // of no results; rendered fallback must still get its chance.
+        val response = UnifiedCatalogSearch.search(
+            "中文关键词",
+            CatalogPageFetcher { site, url ->
+                val body = if (site.id == "avple") {
+                    "<html><body><div id='app'></div><script src='/app.js'></script></body></html>"
+                } else {
+                    "<div class='no-results'>No results found</div>"
+                }
+                CatalogFetchOutcome.Page(200, url, body)
+            }
+        )
+        val results = response.getJSONArray("results")
+        val avple = (0 until results.length())
+            .map { results.getJSONObject(it) }
+            .first { it.getString("id") == "avple" }
+        assertEquals("unknown", avple.getString("status"))
+    }
 }
