@@ -442,30 +442,15 @@ jobs:
               apk_registry = json.loads(archive.read(apk_registry_path))
           assert apk_registry == registry, "APK uBlock list registry differs from source"
 
-          core_lists = (
-              "ublock-filters",
-              "ublock-badware",
-              "ublock-privacy",
-              "ublock-unbreak",
-              "ublock-quick-fixes",
+          expected_enabled = {"easylist", "adguard-mobile", "CHN-0"}
+          enabled_lists = {
+              list_id for list_id, entry in registry.items()
+              if entry.get("content") == "filters" and entry.get("off") is not True
+          }
+          assert enabled_lists == expected_enabled, (
+              f"Expected only {sorted(expected_enabled)} enabled by default; found {sorted(enabled_lists)}"
           )
-          for list_id in (*core_lists, "easylist"):
-              assert list_id in registry, f"Missing expected enabled filter list: {list_id}"
-              assert registry[list_id].get("off") is not True, f"Expected {list_id} enabled by default"
-          assert registry["easyprivacy"].get("off") is True, "EasyPrivacy must remain optional and off by default"
-
-          disabled_tags = {"annoyances", "cookies", "social"}
-          for list_id, entry in registry.items():
-              if entry.get("content") != "filters":
-                  continue
-              tags = set((entry.get("tags") or "").split())
-              if (
-                  entry.get("group") in {"annoyances", "regions"}
-                  or entry.get("group2") in {"cookies", "social"}
-                  or tags.intersection(disabled_tags)
-              ):
-                  assert entry.get("off") is True, f"Expected opt-in list off by default: {list_id}"
-          print("uBlock defaults verified: core 5/5 and EasyList enabled; EasyPrivacy, Annoyances, Cookie Notices, social and regional lists opt-in.")
+          print("uBlock defaults verified: only EasyList, AdGuard Mobile Ads, and AdGuard Chinese are enabled.")
           PY
 
       - name: Upload debug APK

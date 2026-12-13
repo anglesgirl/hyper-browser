@@ -36,6 +36,7 @@
 	"ublock-filters": {
 		"content": "filters",
 		"group": "default",
+		"off": true,
 		"parent": "uBlock filters",
 		"title": "uBlock filters – Ads",
 		"tags": "ads",
@@ -58,6 +59,7 @@
 	"ublock-badware": {
 		"content": "filters",
 		"group": "default",
+		"off": true,
 		"parent": "uBlock filters",
 		"title": "uBlock filters – Badware risks",
 		"tags": "malware security",
@@ -81,6 +83,7 @@
 	"ublock-privacy": {
 		"content": "filters",
 		"group": "default",
+		"off": true,
 		"parent": "uBlock filters",
 		"title": "uBlock filters – Privacy",
 		"tags": "privacy",
@@ -103,6 +106,7 @@
 	"ublock-unbreak": {
 		"content": "filters",
 		"group": "default",
+		"off": true,
 		"parent": "uBlock filters",
 		"title": "uBlock filters – Unbreak",
 		"contentURL": [
@@ -124,6 +128,7 @@
 	"ublock-quick-fixes": {
 		"content": "filters",
 		"group": "default",
+		"off": true,
 		"parent": "uBlock filters",
 		"title": "uBlock filters – Quick fixes",
 		"contentURL": [
@@ -171,7 +176,6 @@
 	"adguard-mobile": {
 		"content": "filters",
 		"group": "ads",
-		"off": true,
 		"title": "AdGuard – Mobile Ads",
 		"tags": "ads mobile",
 		"ua": "mobile",
@@ -250,6 +254,7 @@
 	"urlhaus-1": {
 		"content": "filters",
 		"group": "malware",
+		"off": true,
 		"title": "Online Malicious URL Blocklist",
 		"contentURL": [
 			"https://malware-filter.gitlab.io/urlhaus-filter/urlhaus-filter-ag-online.txt",
@@ -537,6 +542,7 @@
 	"plowe-0": {
 		"content": "filters",
 		"group": "multipurpose",
+		"off": true,
 		"updateAfter": 13,
 		"title": "Peter Lowe’s Ad and tracking server list",
 		"tags": "ads privacy security",
@@ -581,7 +587,6 @@
 	"CHN-0": {
 		"content": "filters",
 		"group": "regions",
-		"off": true,
 		"title": "🇨🇳cn 🇹🇼tw: AdGuard Chinese (中文)",
 		"tags": "ads chinese 中文",
 		"lang": "ug zh",
