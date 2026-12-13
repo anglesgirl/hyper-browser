@@ -507,7 +507,7 @@ class CatalogSearchDiagnosticsTest {
         val response = UnifiedCatalogSearch.search(
             "美少",
             CatalogPageFetcher { site, url ->
-                if (site.id == "whos") {
+                if (site.id == "pigav") {
                     CatalogFetchOutcome.TimedOut("Gecko 搜索请求超时（14 秒）")
                 } else {
                     CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
@@ -516,16 +516,16 @@ class CatalogSearchDiagnosticsTest {
         )
         val runId = response.getString("diagnosticRunId")
         val report = JSONObject(CatalogDiagnosticStore.get(runId)!!)
-        val whos = (0 until report.getJSONArray("sites").length())
+        val pigAv = (0 until report.getJSONArray("sites").length())
             .map { report.getJSONArray("sites").getJSONObject(it) }
-            .first { it.getString("siteId") == "whos" }
-        val fetch = whos.getJSONArray("fetches").getJSONObject(0)
+            .first { it.getString("siteId") == "pigav" }
+        val fetch = pigAv.getJSONArray("fetches").getJSONObject(0)
 
         assertEquals("timeout", fetch.getString("outcome"))
         assertTrue(fetch.getString("message").contains("超时"))
         assertFalse(fetch.getJSONObject("transport").getBoolean("responseReceived"))
         assertEquals("unknown", fetch.getJSONObject("transport").getString("echStatus"))
-        assertEquals("failed", whos.getString("finalStatus"))
+        assertEquals("failed", pigAv.getString("finalStatus"))
         assertFalse(fetch.getString("outcome").contains("empty"))
     }
 }

@@ -379,7 +379,11 @@ class UnifiedCatalogSearchTest {
             }
         )
 
-        assertEquals(UnifiedCatalogSearch.sites.map { it.id }.toSet(), renderedSites)
+        assertEquals(
+            UnifiedCatalogSearch.sites.map { it.id }.toSet() -
+                UnifiedCatalogSearch.EXCLUDED_FROM_UNIFIED_SEARCH,
+            renderedSites
+        )
     }
 
     @Test
@@ -877,12 +881,13 @@ class UnifiedCatalogSearchTest {
         assertEquals("skipped", renderedFetch.getString("outcome"))
         assertEquals("content_bridge", renderedFetch.getString("diagnosticStage"))
         assertEquals("catalog_port_timeout", renderedFetch.getString("diagnosticCode"))
-        // Static fallback is attempted after the bridge failure, but the site
-        // stays classified as a bridge failure, not a parser failure.
+        // AvJoy is static-first now: static shell, then rendered bridge
+        // failure; the site stays classified as a bridge failure, not a
+        // parser failure.
         assertEquals("content_bridge", avjoyDiagnostics.getString("failureClass"))
         val phases = (0 until avjoyDiagnostics.getJSONArray("fetches").length())
             .map { avjoyDiagnostics.getJSONArray("fetches").getJSONObject(it).getString("phase") }
-        assertTrue(phases.contains("static_fallback"))
+        assertEquals(listOf("static", "rendered"), phases)
     }
 
     @Test
