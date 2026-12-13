@@ -281,4 +281,15 @@ class EchStaticTransportTest {
         assertFalse(summary.toString().contains("secret-cover"))
         assertFalse(summary.toString().contains("cdn.example"))
     }
+
+    @Test
+    fun readTimeoutIsNotRetriedButConnectTimeoutIs() {
+        val fetcher = EchStaticPageFetcher()
+        // avjoy.me vc952136: accepted, then H2 read-headers timeout.
+        assertFalse(fetcher.isRetryableStaticFailure(SocketTimeoutException("timeout")))
+        assertFalse(fetcher.isRetryableStaticFailure(SocketTimeoutException("Read timed out")))
+        assertTrue(fetcher.isRetryableStaticFailure(
+            SocketTimeoutException("failed to connect to avjoy.me/104.18.10.118 (port 443) after 4000ms")))
+        assertTrue(fetcher.isRetryableStaticFailure(java.io.IOException("reset")))
+    }
 }

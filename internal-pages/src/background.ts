@@ -28,6 +28,7 @@ const internalPageMessageTypes = new Set([
   "settings.searchEngine.update",
   "settings.toolbarPosition.update",
   "settings.websiteDisplayMode.update",
+  "settings.backgroundVideoEnhancement.update",
   "settings.openNewTabsInCurrentTab.update",
   "settings.locale.update",
   "settings.privacy.update",

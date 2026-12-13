@@ -145,7 +145,7 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
     ): CatalogFetchOutcome {
         var lastFailure: IOException? = null
         var lastObservation: CatalogTransportObservation? = null
-        repeat(2) { attempt ->
+        for (attempt in 0..1) {
             try {
                 return executeEch(host, url, redirectCount, redirectAlias)
             } catch (error: CancellationException) {
@@ -161,9 +161,16 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
                 lastFailure = (error as? EchAttemptException)?.cause as? IOException ?: error
                 lastObservation = (error as? EchAttemptException)?.transportObservation
                     ?: (error as? CatalogEchException)?.transportObservation
-                if (attempt == 0) {
+                // A server that accepted the connection then hung
+                // (avjoy.me read-headers timeout, 32.7s over two
+                // attempts) will hang again; retrying only doubles
+                // the wait before rendered fallback. Retry is for
+                // connect/handshake races and stale ECH config.
+                if (attempt == 0 && isRetryableStaticFailure(lastFailure)) {
                     EchDoh.invalidate(host)
                     delay(RETRY_DELAY_MS)
+                } else {
+                    break
                 }
             }
         }
@@ -175,6 +182,14 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
             cause = failure,
             transportObservation = lastObservation
         )
+    }
+
+    internal fun isRetryableStaticFailure(error: IOException?): Boolean {
+        if (error !is SocketTimeoutException) return true
+        // Connect timeouts are retryable (another pinned IP may
+        // answer); read/header timeouts mean the peer accepted and
+        // then stalled.
+        return error.message?.contains("failed to connect", ignoreCase = true) == true
     }
 
     private fun executeEch(
@@ -329,8 +344,8 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
         private const val MAX_BODY_BYTES = 2L * 1024 * 1024
         private const val MAX_REDIRECTS = 5
         private const val CONNECT_TIMEOUT_MS = 4_000L
-        private const val READ_TIMEOUT_MS = 12_000L
-        private const val CALL_TIMEOUT_MS = 14_000L
+        private const val READ_TIMEOUT_MS = 8_000L
+        private const val CALL_TIMEOUT_MS = 10_000L
         private const val RETRY_DELAY_MS = 700L
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"

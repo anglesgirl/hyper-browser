@@ -36,6 +36,7 @@ object HyperBridge {
         "data.launcherLayout",
         "catalog.sites",
         "catalog.search",
+        "catalog.searchProgress",
         "catalog.diagnostics.export",
         "catalog.diagnostics.traceProbe",
         "catalog.rankings",

@@ -1106,6 +1106,19 @@ class UnifiedCatalogSearchTest {
                 .filter { it !in UnifiedCatalogSearch.EXCLUDED_FROM_UNIFIED_SEARCH },
             resultIds
         )
+        // Delivery evidence: polls were served and each site's result
+        // became pollable at a recorded offset (vc952136 polls were
+        // rejected by the bridge whitelist and diagnostics showed
+        // nothing).
+        val delivery = CatalogSearchProgress.deliveryJson(token)
+        assertTrue(delivery.getBoolean("found"))
+        assertTrue(delivery.getInt("pollCount") >= 2)
+        val recorded = (0 until delivery.getJSONArray("sites").length())
+            .map { delivery.getJSONArray("sites").getJSONObject(it) }
+        assertEquals(12, recorded.size)
+        assertTrue(recorded.all { !it.isNull("recordedAfterMs") })
+        // avjoy static ECH hangs reading headers; rendered-first.
+        assertTrue(UnifiedCatalogSearch.sites.first { it.id == "avjoy" }.preferRenderedTransport)
     }
 
     @Test

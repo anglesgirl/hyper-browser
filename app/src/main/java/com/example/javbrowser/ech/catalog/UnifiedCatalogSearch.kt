@@ -160,8 +160,11 @@ object UnifiedCatalogSearch {
             Regex("/(?!(?:search|tags?|categories|category|actresses|actors|makers|genres|login|register)/)(?:[a-z0-9-]{1,16}/)?(?=[a-z0-9-]*[0-9])[a-z0-9]+(?:-[a-z0-9]+)+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("jable", "Jable.TV", "jable.tv", { "https://jable.tv/search/${path(it)}/" },
             ".video-img-box a[href]", ".video-img-box", Regex("/videos/[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
+        // Rendered-first: static ECH dials the CF ipv4hint and hangs
+        // reading response headers (32.7s, vc952136 diagnostics);
+        // rendered search returned cards. Static stays as fallback.
         CatalogSearchSite("avjoy", "AvJoy", "avjoy.me", { "https://avjoy.me/search/videos/${path(it)}" },
-            ".content-row .content-info a[href]", ".content-row > .col-md-6.col-lg-4.col-xl-3", Regex("/videos?/(?:[0-9]+/)?[^/]+/?", RegexOption.IGNORE_CASE)),
+            ".content-row .content-info a[href]", ".content-row > .col-md-6.col-lg-4.col-xl-3", Regex("/videos?/(?:[0-9]+/)?[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("pigav", "PigAV", "pigav.com", { "https://pigav.com/search?search=${query(it)}&searchTarget=local" },
             ".video-item a[href], .video a[href], .thumbnail a[href], a[href*='/w/'], a[href*='/video/'], a[href*='/videos/']", ".video-item, .video, .thumbnail",
             Regex("/(?:w|videos?)/[^/]+/?", RegexOption.IGNORE_CASE)),
@@ -526,6 +529,7 @@ object UnifiedCatalogSearch {
                 .put("searchDeadlineMs", searchDeadlineMs)
                 .put("siteConcurrencyLimit", MAX_CONCURRENT_SITE_SEARCHES)
                 .put("deadlineExpired", deadlineExpired)
+                .put("progressDelivery", CatalogSearchProgress.deliveryJson(progressToken))
                 .put("statusSummary", statusSummary)
                 .put("excludedSites", JSONArray().apply {
                     sites.filter { it.id in EXCLUDED_FROM_UNIFIED_SEARCH }.forEach { site ->

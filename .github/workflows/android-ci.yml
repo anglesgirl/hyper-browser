@@ -128,6 +128,27 @@ jobs:
           grep -F 'site.redirectAlias(destination)' "$search"
           grep -F 'matchesKnownSiteIdentity(site.id, identity)' "$search"
           grep -F 'candidate.onDisconnect?.addListener' "$catalog_script"
+          # Bridge message types must agree across background.ts and
+          # HyperBridge.kt: vc952136 incremental display never rendered
+          # because catalog.searchProgress was missing from the native
+          # whitelist and every poll was rejected silently.
+          python3 - <<'PYEOF'
+          import re, sys
+          bg = open("internal-pages/src/background.ts").read()
+          bg_set = set(re.findall(r'"([^"]+)"', re.search(
+              r"internalPageMessageTypes = new Set\(\[(.*?)\]\)", bg, re.S).group(1)))
+          kt = open("app/src/main/java/com/example/javbrowser/ech/gecko/HyperBridge.kt").read()
+          kt_set = set(re.findall(r'"([^"]+)"', re.search(
+              r"INTERNAL_PAGE_MESSAGE_TYPES = setOf\((.*?)\)\n", kt, re.S).group(1)))
+          background_only = {"launcher.layout.save"}
+          missing_native = sorted(bg_set - kt_set - background_only)
+          missing_bg = sorted(kt_set - bg_set)
+          if missing_native or missing_bg:
+              print("bridge types missing native:", missing_native)
+              print("bridge types missing background:", missing_bg)
+              sys.exit(1)
+          print("bridge message types consistent:", len(bg_set))
+          PYEOF
           grep -F 'MAX_CONNECT_ATTEMPTS = 10' "$catalog_script"
           grep -F 'setAllowedInPrivateBrowsing(installed, true)' "$bridge"
           grep -F 'CATALOG_ALLOWED_HOSTS' "$bridge"
