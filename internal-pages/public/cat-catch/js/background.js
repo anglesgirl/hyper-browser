@@ -41,7 +41,18 @@ const reFilename = /filename="?([^"]+)"?/;
 G.deepSearchTemporarilyClose = null; // 深度搜索临时变量
 G.urlMap = new Map();   // url查重map
 G.requestHeaders = new Map();   // 临时储存请求头
+G.rouVideoHlsRequests = new Map(); // 保存 rou.video 的无扩展名 HLS 路由，供重定向响应识别
+G.rouVideoHlsRequestHeaders = new Map(); // 保留重定向前 rou.video 请求头，不把 CDN 头误当作源站上下文
 G.blackList = new Set();    // 正则屏蔽资源列表
+
+function isRouVideoHlsEndpoint(rawUrl) {
+    try {
+        const url = new URL(rawUrl);
+        return url.protocol === "https:" && url.hostname === "rou.video" && /^\/api\/hls\/[^/]+\/?$/.test(url.pathname);
+    } catch (_) {
+        return false;
+    }
+}
 
 /**
  *  定时任务
@@ -73,6 +84,10 @@ chrome.webRequest.onSendHeaders.addListener(
             G.requestHeaders.set(data.requestId, data.requestHeaders);
             data.allRequestHeaders = data.requestHeaders;
         }
+        if (isRouVideoHlsEndpoint(data.url)) {
+            G.rouVideoHlsRequests.set(data.requestId, data.url);
+            G.rouVideoHlsRequestHeaders.set(data.requestId, data.requestHeaders ?? []);
+        }
         try { findMedia(data, true); } catch (e) { console.log(e); }
     }, { urls: ["<all_urls>"] }, ['requestHeaders',
         chrome.webRequest.OnBeforeSendHeadersOptions.EXTRA_HEADERS].filter(Boolean)
@@ -85,14 +100,32 @@ chrome.webRequest.onResponseStarted.addListener(
             if (data.allRequestHeaders) {
                 G.requestHeaders.delete(data.requestId);
             }
+            const rouVideoUrl = G.rouVideoHlsRequests.get(data.requestId);
+            if (rouVideoUrl) {
+                const sourceHeaders = G.rouVideoHlsRequestHeaders.get(data.requestId);
+                G.rouVideoHlsRequests.delete(data.requestId);
+                G.rouVideoHlsRequestHeaders.delete(data.requestId);
+                data.url = rouVideoUrl;
+                data.extraExt = "m3u8";
+                if (sourceHeaders) data.allRequestHeaders = sourceHeaders;
+                findMedia(data, false, true);
+                return;
+            }
             findMedia(data);
-        } catch (e) { console.log(e, data); }
+        } catch (e) {
+            console.warn("Cat Catch response capture failed", e?.name ?? "Error", {
+                requestId: data?.requestId,
+                tabId: data?.tabId,
+            });
+        }
     }, { urls: ["<all_urls>"] }, ["responseHeaders"]
 );
 // 删除失败的requestHeadersData
 chrome.webRequest.onErrorOccurred.addListener(
     function (data) {
         G.requestHeaders.delete(data.requestId);
+        G.rouVideoHlsRequests.delete(data.requestId);
+        G.rouVideoHlsRequestHeaders.delete(data.requestId);
         G.blackList.delete(data.requestId);
     }, { urls: ["<all_urls>"] }
 );

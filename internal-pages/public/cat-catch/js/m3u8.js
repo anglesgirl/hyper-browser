@@ -74,6 +74,70 @@ const hls = new Hls({
     enableWorker: false,
     debug: false
 });  // hls.js 对象
+let _rouVideoDisplayUrl = null;
+let _rouVideoManifestBlobUrl = null;
+
+function isRouVideoHlsEndpoint(rawUrl) {
+    try {
+        const url = new URL(rawUrl);
+        return url.protocol === "https:" && url.hostname === "rou.video" && /^\/api\/hls\/[^/]+\/?$/.test(url.pathname);
+    } catch (_) {
+        return false;
+    }
+}
+
+async function loadHlsSource(sourceUrl) {
+    if (!isRouVideoHlsEndpoint(sourceUrl) || !globalThis.RouVideoPng) {
+        hls.loadSource(sourceUrl);
+        return;
+    }
+
+    try {
+        const response = await fetchRouVideoResponse(sourceUrl);
+        if (!response.ok) throw new Error(`HTTP_${response.status}`);
+        const raw = await response.arrayBuffer();
+        const unwrapped = await RouVideoPng.unwrap(raw);
+        const payload = unwrapped ? unwrapped.payload : new Uint8Array(raw);
+        const text = RouVideoPng.decodeText(payload).replace(/^\uFEFF/, "");
+        if (!text.trimStart().startsWith("#EXTM3U")) {
+            console.warn("Cat Catch rou.video response did not contain an HLS playlist", response.status);
+            $("#loading .optionBox").text("rou.video response is not an HLS playlist; check page access and captured request headers, then retry.");
+            hls.loadSource(sourceUrl);
+            return;
+        }
+
+        const manifest = RouVideoPng.resolveManifestUris(text, response.url || sourceUrl);
+        _rouVideoDisplayUrl = sourceUrl;
+        _rouVideoManifestBlobUrl = URL.createObjectURL(new Blob([manifest], { type: "application/vnd.apple.mpegurl" }));
+        hls.loadSource(_rouVideoManifestBlobUrl);
+    } catch (error) {
+        console.error("Cat Catch rou.video manifest decode failed", error?.name ?? "Error");
+        $("#loading .optionBox").text("rou.video playlist decoding failed; check page access and captured request headers, then retry.");
+        hls.loadSource(sourceUrl);
+    }
+}
+
+async function fetchRouVideoResponse(sourceUrl) {
+    const cookie = _data?.cookie;
+    if (!cookie || !currentTabId || !chrome.declarativeNetRequest) {
+        return fetch(sourceUrl);
+    }
+
+    const requestId = `rou-video-hls-cookie-${currentTabId}`;
+    const ruleId = getRuleId(requestId);
+    await new Promise(resolve => setHeaders({
+        requestId,
+        url: "|https://rou.video/api/hls/",
+        requestHeaders: {},
+        cookie,
+    }, resolve, currentTabId));
+    try {
+        return await fetch(sourceUrl);
+    } finally {
+        chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [ruleId] });
+    }
+}
+
 const _fragments = []; // 储存切片对象
 const keyContent = new Map(); // 储存key的内容
 const initData = new Map(); // 储存map的url
@@ -309,7 +373,7 @@ function init() {
                 hls.loadSource(blobUrl);
             });
         } else {
-            hls.loadSource(_m3u8Url);
+            loadHlsSource(_m3u8Url);
         }
     }
 
@@ -335,7 +399,12 @@ channel.onmessage = (event) => {
 
 // 监听 MANIFEST_LOADED 装载解析的m3u8 URL
 hls.on(Hls.Events.MANIFEST_LOADED, function (event, data) {
-    $("#m3u8_url").attr("href", data.url).text(data.url);
+    const displayUrl = data.url === _rouVideoManifestBlobUrl ? _rouVideoDisplayUrl : data.url;
+    $("#m3u8_url").attr("href", displayUrl).text(displayUrl);
+    if (data.url === _rouVideoManifestBlobUrl) {
+        URL.revokeObjectURL(_rouVideoManifestBlobUrl);
+        _rouVideoManifestBlobUrl = null;
+    }
 });
 
 
@@ -738,8 +807,12 @@ function parseTs(data) {
             // 出错的响应 (403 的页面等) 不能当成MAP切片的内容
             fetch(data.fragments[i].initSegment.url, options)
                 .then(response => response.ok ? response.arrayBuffer() : Promise.reject(response.status))
-                .then(function (buffer) {
-                    initData.set(data.fragments[i].initSegment.url, buffer);
+                .then(async function (buffer) {
+                    const unwrapped = await RouVideoPng.unwrap(buffer);
+                    const initBuffer = unwrapped
+                        ? unwrapped.payload.buffer.slice(unwrapped.payload.byteOffset, unwrapped.payload.byteOffset + unwrapped.payload.byteLength)
+                        : buffer;
+                    initData.set(data.fragments[i].initSegment.url, initBuffer);
                     autoMerge();
                 }).catch(function (error) { console.log(error); });
             $("#tips").append('EXT-X-MAP: ', $('<input type="text" class="keyUrl" spellcheck="false" readonly="readonly">').val(data.fragments[i].initSegment.url));
@@ -1537,6 +1610,9 @@ async function downloadNew(start = 0, end = _fragments.length) {
         ext = ext.split("?").shift();
         ext = ext.split(".").pop();
         ext = ext ? ext : "ts";
+        if (["png", "jpg", "jpeg"].includes(ext.toLowerCase())) {
+            ext = down.mapTag ? "mp4" : "ts";
+        }
         ext = (downSet.mp4 && !down.mapTag) ? "mp4" : ext;
         let fileName = "";
         const customFilename = $('#customFilename').val().trim();
@@ -1571,8 +1647,14 @@ async function downloadNew(start = 0, end = _fragments.length) {
     // 储存切片所需 DOM 提高性能
     const itemDOM = new Map();
 
-    // 数据预处理 切片数据伪装PNG 剔除PNG数据
-    document.querySelector("#dataPreprocessing").checked && down.use(function (buffer, fragment) {
+    // 数据预处理：解开 rou.video roUd 容器，并兼容尾随数据 PNG/JPEG。
+    document.querySelector("#dataPreprocessing").checked && down.use(async function (buffer, fragment) {
+        const rouVideoPayload = await RouVideoPng.unwrap(buffer);
+        if (rouVideoPayload) {
+            const payload = rouVideoPayload.payload;
+            return payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength);
+        }
+
         const view = new Uint8Array(buffer);
         const len = view.length;
         let tsStartIndex = -1;
@@ -1862,6 +1944,9 @@ function mergeTsNew(down) {
     ext = ext.split("?").shift();
     ext = ext.split(".").pop();
     ext = ext ? ext : "ts";
+    if (["png", "jpg", "jpeg"].includes(ext.toLowerCase())) {
+        ext = down.mapTag ? "mp4" : "ts";
+    }
     ext = down.findPipeline('transcode') ? "mp4" : ext;
 
     let fileName = "";

@@ -72,6 +72,14 @@ jobs:
       - name: Run player-reveal content script tests
         run: node internal-pages/test/player-reveal.test.mjs
 
+      - name: Run Cat Catch PNG transport adapter tests
+        run: |
+          node --check internal-pages/public/cat-catch/js/rou-video-png.js
+          node --check internal-pages/public/cat-catch/js/background.js
+          node --check internal-pages/public/cat-catch/js/preview.js
+          node --check internal-pages/public/cat-catch/js/m3u8.js
+          node --test internal-pages/test/rou-video-png.test.mjs
+
       - name: Run Android unit tests
         run: ./gradlew :app:testDebugUnitTest --console=plain
 
@@ -402,6 +410,7 @@ jobs:
           unzip -p "$apk" assets/cat-catch/manifest.json | grep -F '"id": "xifangczy@gmail.com"'
           unzip -l "$apk" | grep -F 'assets/cat-catch/js/m3u8.js'
           unzip -l "$apk" | grep -F 'assets/cat-catch/js/m3u8.downloader.js'
+          unzip -l "$apk" | grep -F 'assets/cat-catch/js/rou-video-png.js'
           unzip -l "$apk" | grep -F 'assets/cat-catch/LICENSE'
           unzip -p "$apk" assets/cat-catch/NOTICE.txt | grep -F 'GPL-3.0-only'
           unzip -p "$apk" assets/ublock-origin/manifest.json | grep -F '"version": "1.75.0"'
