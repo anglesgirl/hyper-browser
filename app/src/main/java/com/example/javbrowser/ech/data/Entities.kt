@@ -28,5 +28,6 @@ data class InstalledExtensionState(
     val source: String,
     val permissionsSnapshot: String,
     val xpiPath: String?,
-    val installedAt: Long
+    val installedAt: Long,
+    val hasOptionsPage: Boolean = false
 )

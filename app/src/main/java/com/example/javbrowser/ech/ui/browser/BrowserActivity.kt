@@ -2404,6 +2404,12 @@ private fun BrowserScreen(
                                 .onFailure { extensionMessage = it.message ?: context.getString(R.string.extensions_update_failed) }
                         }
                     },
+                    onOpenSettings = { extension ->
+                        scope.launch {
+                            runCatching { app.extensions.openOptionsPage(extension.guid) }
+                                .onFailure { extensionMessage = it.message ?: context.getString(R.string.extensions_update_failed) }
+                        }
+                    },
                     onUninstall = { extension ->
                         scope.launch {
                             runCatching { app.extensions.uninstall(extension.guid) }

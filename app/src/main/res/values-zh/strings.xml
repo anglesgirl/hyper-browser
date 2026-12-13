@@ -158,6 +158,7 @@
     <string name="menu_discover_more_extensions">发现更多扩展</string>
     <string name="menu_search_android_addons">搜索 Android 附加组件</string>
     <string name="menu_extension_settings">设置</string>
+    <string name="menu_extension_actions">扩展操作</string>
     <string name="menu_manage_extensions">管理扩展</string>
     <string name="menu_installed_count">%1$d 个已安装</string>
     <string name="menu_downloads">下载内容</string>

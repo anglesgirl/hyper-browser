@@ -88,6 +88,9 @@ jobs:
           runtime="app/src/main/java/com/example/javbrowser/ech/gecko/GeckoRuntimeProvider.kt"
           ech_policy="app/src/main/java/com/example/javbrowser/ech/gecko/GeckoEchPolicy.kt"
           extension_manifest="internal-pages/public/manifest.json"
+          packaged_extension_manifest="app/src/main/assets/manifest.json"
+          packaged_player_reveal="app/src/main/assets/player-reveal-content.js"
+          public_player_reveal="internal-pages/public/player-reveal-content.js"
           catalog_manifest="internal-pages/public/catalog-rendered/manifest.json"
           catalog_script="internal-pages/public/catalog-rendered/catalog-rendered-content.js"
           cat_catch_background="internal-pages/public/cat-catch/js/background.js"
@@ -96,6 +99,8 @@ jobs:
           grep -F 'app.extensions.installBundledCatCatch()' "$activity"
           grep -F 'app.extensions.installBundledUBlockOrigin()' "$activity"
           grep -F 'GeckoRuntimeProvider.get(context)' "$activity"
+          cmp -s "$extension_manifest" "$packaged_extension_manifest"
+          cmp -s "$public_player_reveal" "$packaged_player_reveal"
           grep -F 'GeckoWebExecutor(runtime)' "$search"
           grep -F 'GeckoSessionCloudflareTraceFetcher(context.applicationContext, runtime)' "$search"
           grep -F 'targetUrl = "https://$targetHost/cdn-cgi/trace"' "$search"
@@ -277,6 +282,17 @@ jobs:
           from urllib.parse import urlsplit
 
           with zipfile.ZipFile(sys.argv[1]) as archive:
+              internal_manifest_path = "assets/manifest.json"
+              player_script_path = "assets/player-reveal-content.js"
+              assert internal_manifest_path in archive.namelist(), "APK is missing the internal extension manifest"
+              assert player_script_path in archive.namelist(), "APK is missing the player-reveal content script"
+              internal_manifest = json.loads(archive.read(internal_manifest_path))
+              assert any(
+                  player_script_path.rsplit("/", 1)[-1] in content_script.get("js", [])
+                  for content_script in internal_manifest.get("content_scripts", [])
+              ), "Internal extension manifest does not register the player-reveal script"
+              assert archive.read(internal_manifest_path) == Path("app/src/main/assets/manifest.json").read_bytes()
+              assert archive.read(player_script_path) == Path("app/src/main/assets/player-reveal-content.js").read_bytes()
               catalog_manifest_path = "assets/catalog-rendered/manifest.json"
               catalog_script_path = "assets/catalog-rendered/catalog-rendered-content.js"
               assert catalog_manifest_path in archive.namelist(), "APK is missing its catalog extension manifest"

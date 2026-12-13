@@ -523,6 +523,15 @@ class ExtensionRepository(
         }
     }
 
+    suspend fun openOptionsPage(guid: String) {
+        val extension = findRuntimeExtension(guid) ?: error("Extension is not available in GeckoView.")
+        val url = extension.metaData.optionsPageUrl?.takeIf { it.isNotBlank() }
+            ?: error("This extension does not provide a settings page.")
+        withContext(Dispatchers.Main.immediate) {
+            openAppManagedExtensionTab(extension, url)
+        }
+    }
+
     suspend fun searchAndroidAddons(query: String): List<AmoAddonListing> = withContext(Dispatchers.IO) {
         val url = "https://addons.mozilla.org/api/v5/addons/search/?" +
             "app=android&page_size=20&lang=zh-CN&q=${java.net.URLEncoder.encode(query, "UTF-8")}"
@@ -782,7 +791,8 @@ class ExtensionRepository(
                     source = source,
                     permissionsSnapshot = verifiedExtension.extensionPermissionsSnapshot(),
                     xpiPath = null,
-                    installedAt = existing?.installedAt ?: System.currentTimeMillis()
+                    installedAt = existing?.installedAt ?: System.currentTimeMillis(),
+                    hasOptionsPage = !verifiedExtension.metaData.optionsPageUrl.isNullOrBlank()
                 )
             )
             Log.i(
@@ -808,7 +818,8 @@ class ExtensionRepository(
             permissionsSnapshot = existing?.permissionsSnapshot?.takeIf { it.isNotBlank() }
                 ?: extensionPermissionsSnapshot(),
             xpiPath = existing?.xpiPath,
-            installedAt = existing?.installedAt ?: System.currentTimeMillis()
+            installedAt = existing?.installedAt ?: System.currentTimeMillis(),
+            hasOptionsPage = !metaData.optionsPageUrl.isNullOrBlank()
         )
 
     private fun WebExtension.extensionPermissionsSnapshot(): String =
@@ -923,6 +934,7 @@ class ExtensionRepository(
                     .put("permissionsSnapshot", item.permissionsSnapshot)
                     .put("xpiPath", item.xpiPath)
                     .put("installedAt", item.installedAt)
+                    .put("hasOptionsPage", item.hasOptionsPage)
             )
         }
         AtomicFileWriter.writeText(storeFile, array.toString())
@@ -944,7 +956,8 @@ class ExtensionRepository(
                             source = item.optString("source", "AMO Android"),
                             permissionsSnapshot = item.optString("permissionsSnapshot"),
                             xpiPath = item.optString("xpiPath").ifBlank { null },
-                            installedAt = item.optLong("installedAt")
+                            installedAt = item.optLong("installedAt"),
+                            hasOptionsPage = item.optBoolean("hasOptionsPage", false)
                         )
                     )
                 }

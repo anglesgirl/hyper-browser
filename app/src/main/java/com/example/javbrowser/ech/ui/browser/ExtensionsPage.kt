@@ -75,6 +75,7 @@ internal fun ExtensionsPage(
     onSearch: () -> Unit,
     onInstall: (AmoAddonListing) -> Unit,
     onToggleEnabled: (InstalledExtensionState) -> Unit,
+    onOpenSettings: (InstalledExtensionState) -> Unit,
     onUninstall: (InstalledExtensionState) -> Unit
 ) {
     val installedGuids = installed.map { it.guid }.toSet()
@@ -197,6 +198,7 @@ internal fun ExtensionsPage(
                                 extension = extension,
                                 amoListing = installedAmoListings[extension.guid],
                                 onToggle = { onToggleEnabled(extension) },
+                                onOpenSettings = { onOpenSettings(extension) },
                                 onUninstall = { pendingUninstall = extension }
                             )
                         }
@@ -289,6 +291,7 @@ private fun InstalledExtensionRow(
     extension: InstalledExtensionState,
     amoListing: AmoAddonListing?,
     onToggle: () -> Unit,
+    onOpenSettings: () -> Unit,
     onUninstall: () -> Unit
 ) {
     Card(
@@ -342,6 +345,9 @@ private fun InstalledExtensionRow(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = onToggle) {
                     Text(if (extension.enabled) stringResource(R.string.common_action_disable) else stringResource(R.string.common_action_enable))
+                }
+                if (extension.hasOptionsPage) {
+                    TextButton(onClick = onOpenSettings) { Text(stringResource(R.string.menu_extension_settings)) }
                 }
                 TextButton(onClick = onUninstall) { Text(stringResource(R.string.extensions_uninstall)) }
             }

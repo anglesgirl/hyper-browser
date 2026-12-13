@@ -151,13 +151,37 @@ internal fun BrowserMenuPanel(
             BrowserMenuRow(
                 label = stringResource(R.string.extensions_title),
                 leadingIconVector = Icons.Outlined.Extension,
-                description = if (enabledExtensions.isEmpty()) {
-                    stringResource(R.string.menu_no_extensions_enabled)
-                } else {
-                    stringResource(R.string.menu_extensions_enabled, enabledExtensions.size)
+                description = when {
+                    enabledExtensions.isNotEmpty() ->
+                        stringResource(R.string.menu_extensions_enabled, enabledExtensions.size)
+                    shouldShowManageExtensionsEmptyState(enabledExtensions.size, installedExtensionCount) ->
+                        stringResource(R.string.menu_extensions_installed_none_enabled, installedExtensionCount)
+                    else -> stringResource(R.string.menu_no_extensions_enabled)
                 },
                 onClick = onShowExtensions
             )
+            if (enabledExtensions.isNotEmpty()) {
+                ExtensionsMenuRow(
+                    enabledCount = enabledExtensions.size,
+                    expanded = extensionsExpanded,
+                    onClick = { onExtensionsExpandedChange(!extensionsExpanded) }
+                )
+                if (extensionsExpanded) {
+                    enabledExtensions.forEach { extension ->
+                        val action = extensionActions[extension.guid]
+                            ?.takeIf { it.enabled }
+                            ?: return@forEach
+                        BrowserMenuRow(
+                            label = extension.name,
+                            leadingIcon = action.icon,
+                            description = action.title.takeIf { it != extension.name },
+                            trailing = action.badgeText,
+                            indent = 18.dp,
+                            onClick = { onExtensionClick(extension) }
+                        )
+                    }
+                }
+            }
             BrowserMenuRow(
                 label = stringResource(R.string.library_bookmarks_title),
                 leadingIconVector = Icons.Outlined.Bookmarks,
@@ -328,19 +352,14 @@ private fun MenuNavButton(
 @Composable
 private fun ExtensionsMenuRow(
     enabledCount: Int,
-    installedCount: Int,
     expanded: Boolean,
     onClick: () -> Unit
 ) {
     BrowserMenuRow(
-        label = stringResource(R.string.extensions_title),
+        label = stringResource(R.string.menu_extension_actions),
         leadingIconVector = Icons.Outlined.Extension,
-        description = when {
-            enabledCount > 0 -> stringResource(R.string.menu_extensions_enabled, enabledCount)
-            installedCount > 0 -> stringResource(R.string.menu_extensions_installed_none_enabled, installedCount)
-            else -> stringResource(R.string.menu_no_extensions_enabled)
-        },
-        trailing = if (expanded) "⌃" else "$enabledCount  ˅",
+        description = stringResource(R.string.menu_extensions_enabled, enabledCount),
+        trailing = if (expanded) "⌃" else "˅",
         onClick = onClick
     )
 }
