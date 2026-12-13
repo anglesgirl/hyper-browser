@@ -234,16 +234,26 @@
     if (style.pointerEvents === "none") el.style.setProperty("pointer-events", "auto", "important");
   }
 
+  // Sites often keep a second, full-size ad/preload video hidden until it
+  // is needed. Never override the site's explicit inline hiding: a forced
+  // !important display would also prevent it from hiding the element again.
+  function isExplicitlyHidden(el) {
+    return el.style.getPropertyValue("display").trim().toLowerCase() === "none" ||
+      el.style.getPropertyValue("visibility").trim().toLowerCase() === "hidden";
+  }
+
   function unhideHiddenPlayersAndMenus() {
     document.querySelectorAll("video, iframe").forEach((el) => {
       const hint = `${el.id} ${el.className} ${el.getAttribute("src") || ""}`;
       if (el.tagName === "IFRAME" && !PLAYER_HINT.test(hint)) return;
       if (!el.getAttribute("src") && el.tagName === "IFRAME") return;
+      if (isExplicitlyHidden(el)) return;
       const style = getComputedStyle(el);
       if (style.display === "none" || style.visibility === "hidden") unhide(el);
       // The wrapper may be the hidden node (cosmetic rule on container).
       let node = el.parentElement;
       for (let i = 0; node && i < 3; i += 1) {
+        if (isExplicitlyHidden(node)) break;
         const nodeStyle = getComputedStyle(node);
         if (nodeStyle.display === "none" || nodeStyle.visibility === "hidden") unhide(node);
         node = node.parentElement;

@@ -27,6 +27,7 @@ class El {
     );
     this.styleProps = {};
     this.style = {
+      getPropertyValue: (k) => this.styleProps[k] ?? opts.inline?.[k] ?? "",
       setProperty: (k, v) => { this.styleProps[k] = v; },
     };
     if (opts.src) this.attrs.src = opts.src;
@@ -270,6 +271,42 @@ function runPage(build, hostname = "example.com") {
   assert.notEqual(captcha.styleProps.visibility, "hidden",
     "captcha layer must not be neutralized");
   console.log("ok: 7mmtv consent+overlay restored, captcha protected");
+}
+
+// 8. rou.video uses a separate ad video with inline display:none and a
+//    higher z-index than the main player. It must remain site-controlled.
+{
+  let adVideo, mainVideo;
+  runPage((body) => {
+    const player = body.append(new El("div", { className: "rv-player" }));
+    mainVideo = player.append(new El("video", { className: "rv-player-video" }));
+    adVideo = player.append(new El("video", {
+      inline: { display: "none" },
+      computed: { display: "none", position: "absolute" },
+      rect: { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 },
+    }));
+    return {};
+  }, "rou.video");
+  assert.equal(adVideo.styleProps.display, undefined,
+    "site-hidden ad video must not be forced visible with !important");
+  assert.equal(adVideo.style.getPropertyValue("display"), "none");
+  assert.equal(mainVideo.styleProps.display, undefined, "main video remains untouched");
+  console.log("ok: rou hidden ad video stays hidden");
+}
+
+// 9. A site may intentionally hide an entire player wrapper inline.
+{
+  let wrapper;
+  runPage((body) => {
+    wrapper = body.append(new El("div", {
+      inline: { display: "none" }, computed: { display: "none" },
+    }));
+    wrapper.append(new El("video", { src: "https://example.com/preview.mp4" }));
+    return {};
+  });
+  assert.equal(wrapper.styleProps.display, undefined,
+    "site-hidden parent must not be forced visible");
+  console.log("ok: inline-hidden player wrapper stays hidden");
 }
 
 console.log("player-reveal tests passed");
