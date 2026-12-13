@@ -341,17 +341,15 @@ const onFirstFetchReady = (fetched, adminExtra) => {
     permanentURLFiltering.fromString(fetched.urlFilteringString);
     sessionURLFiltering.assign(permanentURLFiltering);
     // JavBrowser site fixes (bundled patch, re-apply on uBlock updates):
-    // cosmetic filtering hides the rou.video sort dropdown menu.
-    // Disable cosmetic filtering on that host only; network-level ad
-    // blocking and scriptlets stay fully on. (7mmtv.sx is handled
-    // precisely in player-reveal-content.js, which restores only the
-    // player-consent row its cosmetic filter hides.)
-    for ( const host of [ 'rou.video' ] ) {
-        const line = `no-cosmetic-filtering: ${host} true`;
-        if ( fetched.hostnameSwitchesString.includes(line) === false ) {
-            fetched.hostnameSwitchesString += `\n${line}`;
-        }
-    }
+    // an earlier build disabled cosmetic filtering on rou.video to
+    // unbreak its sort dropdown, but that let every cosmetic-hidden ad
+    // back in. The dropdown is now restored precisely in
+    // player-reveal-content.js; strip the persisted switch so cosmetic
+    // filtering (and ad hiding) is back on for that host.
+    fetched.hostnameSwitchesString = fetched.hostnameSwitchesString
+        .split('\n')
+        .filter(line => line.trim() !== 'no-cosmetic-filtering: rou.video true')
+        .join('\n');
     permanentSwitches.fromString(fetched.hostnameSwitchesString);
     sessionSwitches.assign(permanentSwitches);
 

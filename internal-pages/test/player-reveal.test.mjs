@@ -51,6 +51,8 @@ class El {
     if (role) return this.attrs.role === role[1];
     const aria = sel.match(/^\[aria-expanded='([^']+)'\]$/);
     if (aria) return this.attrs["aria-expanded"] === aria[1];
+    const cls = sel.match(/^\[class\*='([^']+)'\]$/);
+    if (cls) return this.className.includes(cls[1]);
     return this.tagName === sel.toUpperCase();
   }
   matches(sel) { return sel.split(",").some((s) => this.matchesOne(s)); }
@@ -73,11 +75,12 @@ class El {
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
 }
 
-function runPage(build) {
+function runPage(build, hostname = "example.com") {
   const body = new El("body");
   const documentElement = new El("html");
   documentElement.append(body);
   const listeners = {};
+  const timers = [];
   let topElement = null;
   const document = {
     body,
@@ -91,9 +94,10 @@ function runPage(build) {
     document,
     window: {
       innerWidth: 400, innerHeight: 800,
-      setTimeout: () => 1, setInterval: () => 1, clearInterval: () => {},
+      setTimeout: (fn) => { timers.push(fn); return timers.length; },
+      setInterval: () => 1, clearInterval: () => {},
     },
-    location: { href: "https://example.com/watch", hostname: "example.com" },
+    location: { href: `https://${hostname}/watch`, hostname },
     getComputedStyle: (el) => el.computed,
     MutationObserver: class { observe() {} },
     Element: El,
@@ -104,7 +108,7 @@ function runPage(build) {
   sandbox.window.document = document;
   const api = build(body, (el) => { topElement = el; });
   vm.runInNewContext(source, sandbox);
-  return { body, listeners, ...api };
+  return { body, listeners, runTimers: () => { while (timers.length) timers.shift()(); }, ...api };
 }
 
 // 1. Wrapper containing a player iframe must never be neutralized,
@@ -173,6 +177,8 @@ function runPage(build) {
       computed: { display: "none" },
       rect: { left: 0, top: 0, right: 200, bottom: 200, width: 200, height: 200 },
     }));
+    menu.append(new El("button", { text: "最新" }));
+    menu.append(new El("button", { text: "最热" }));
     setTop(bar);
     return {};
   });
@@ -205,6 +211,65 @@ function runPage(build) {
   });
   assert.equal(prevented, true, "ad layer click swallowed");
   console.log("ok: ad layer click still intercepted");
+}
+
+// 6. rou.video sort menu: no aria-expanded, cosmetic-hidden on open;
+//    restored only after the user taps the sort button. A closed menu
+//    with no tap stays hidden, and ad popups linking out stay hidden.
+{
+  let menu, button;
+  const { listeners, runTimers } = runPage((body) => {
+    button = body.append(new El("button", { text: "排序" }));
+    menu = body.append(new El("div", {
+      className: "sort-dropdown-panel",
+      computed: { display: "none" },
+      rect: { left: 0, top: 0, right: 200, bottom: 200, width: 200, height: 200 },
+    }));
+    menu.append(new El("button", { text: "最新" }));
+    menu.append(new El("button", { text: "最热" }));
+    return {};
+  }, "rou.video");
+  assert.equal(menu.styleProps.display, undefined,
+    "closed menu stays hidden before any tap");
+  listeners.click({
+    target: button, clientX: 50, clientY: 50,
+    preventDefault: () => {}, stopPropagation: () => {},
+  });
+  runTimers();
+  assert.equal(menu.styleProps.display, "block",
+    "sort menu restored after tap");
+  console.log("ok: rou sort menu restored narrowly after tap");
+}
+
+// 7. 7MMTV: consent row and play overlay restored (display revert, not
+//    block); a captcha layer over the player is never neutralized.
+{
+  let row, overlay, captcha;
+  runPage((body, setTop) => {
+    body.append(new El("video", { src: "https://7mmtv.sx/v.mp4" }));
+    row = body.append(new El("div", {
+      className: "mvspan_2_s_k_i_p_row",
+      computed: { display: "none" },
+    }));
+    overlay = body.append(new El("div", {
+      className: "player-overlay",
+      computed: { display: "none" },
+    }));
+    captcha = body.append(new El("div", {
+      className: "cf-turnstile-modal",
+      computed: { position: "fixed", backgroundColor: "rgb(0, 0, 0)" },
+    }));
+    captcha.append(new El("iframe", {
+      src: "https://challenges.cloudflare.com/turnstile/widget",
+    }));
+    setTop(captcha);
+    return {};
+  }, "7mmtv.sx");
+  assert.equal(row.styleProps.display, "revert", "consent row restored");
+  assert.equal(overlay.styleProps.display, "revert", "play overlay restored");
+  assert.notEqual(captcha.styleProps.visibility, "hidden",
+    "captcha layer must not be neutralized");
+  console.log("ok: 7mmtv consent+overlay restored, captcha protected");
 }
 
 console.log("player-reveal tests passed");

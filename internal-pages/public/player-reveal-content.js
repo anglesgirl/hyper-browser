@@ -14,6 +14,11 @@
   const PLAYER_HINT = /(?:player|embed|video|stream|watch)/i;
   const SEVEN_MMTV_HOST = "7mmtv.sx";
   const SEVEN_MMTV_TOS_SELECTOR = ".mvspan_2_s_k_i_p_row";
+  // Cosmetic rules also hide 7MMTV's play overlay; without it there is
+  // no reachable play control even when the consent row is back.
+  const SEVEN_MMTV_RESTORE_SELECTORS = [SEVEN_MMTV_TOS_SELECTOR, ".player-overlay"];
+  const CAPTCHA_HINT = /(?:captcha|turnstile|hcaptcha|recaptcha|challenges\.cloudflare)/i;
+  let lastUiClickAt = 0;
   let checking = false;
   let scheduled = 0;
 
@@ -35,11 +40,29 @@
   // cosmetic filter hides. Restore only that row; leave request blocking intact.
   function preserveSiteTos() {
     if (!isSevenMmTvHost(location.hostname)) return;
-    document.querySelectorAll(SEVEN_MMTV_TOS_SELECTOR).forEach((row) => {
-      row.style.setProperty("display", "block", "important");
-      row.style.setProperty("visibility", "visible", "important");
-      row.style.setProperty("pointer-events", "auto", "important");
-    });
+    for (const selector of SEVEN_MMTV_RESTORE_SELECTORS) {
+      document.querySelectorAll(selector).forEach((row) => {
+        // revert (not block): the consent row may be a table row / flex
+        // item whose layout display:block would break.
+        row.style.setProperty("display", "revert", "important");
+        row.style.setProperty("visibility", "visible", "important");
+        row.style.setProperty("opacity", "1", "important");
+        row.style.setProperty("pointer-events", "auto", "important");
+      });
+    }
+  }
+
+  // Human-verification widgets must never be treated as ad/mask layers:
+  // neutralizing one makes the check impossible to complete.
+  function containsCaptcha(el) {
+    const hint = `${el.id || ""} ${typeof el.className === "string" ? el.className : ""}`;
+    if (CAPTCHA_HINT.test(hint)) return true;
+    if (el.querySelectorAll) {
+      for (const frame of el.querySelectorAll("iframe")) {
+        if (CAPTCHA_HINT.test(frame.getAttribute("src") || "")) return true;
+      }
+    }
+    return false;
   }
 
   function isLargeEnough(rect) {
@@ -115,6 +138,7 @@
     if (!el || el === player || el.contains(player) || player.contains(el)) return false;
     if (el === document.documentElement || el === document.body) return false;
     if (isSiteTosUi(el)) return false;
+    if (containsCaptcha(el)) return false;
     if (containsPlayer(el)) return false;
     // Menus/dropdowns are page UI, never a mask (rou.video sort menu).
     if (el.querySelector &&
@@ -226,18 +250,38 @@
       }
     });
     document.querySelectorAll(
-      "[role='menu'], [role='listbox'], .dropdown-menu, .dropdown-content, .select-menu"
+      "[role='menu'], [role='listbox'], .dropdown-menu, .dropdown-content, .select-menu, " +
+      "[class*='dropdown'], [class*='popover']"
     ).forEach((el) => {
       // Only revive a menu the page is trying to show: an expanded
-      // trigger, or the menu itself marked open/visible by class.
+      // trigger, the menu marked open, or a menu appearing right after
+      // the user tapped a button (rou.video sort menu has no
+      // aria-expanded; cosmetic filtering hides it on open). Closed
+      // menus the site itself hides must stay hidden, so a bare
+      // display:none is not enough.
       const expanded = document.querySelector("[aria-expanded='true']");
       const markedOpen = /\b(open|show|visible|active)\b/i.test(
         typeof el.className === "string" ? el.className : ""
-      );
-      if (!expanded && !markedOpen) return;
+      ) || el.getAttribute("data-state") === "open";
+      const afterUiClick = Date.now() - lastUiClickAt < 2000;
+      if (!expanded && !markedOpen && !afterUiClick) return;
+      // A real menu holds several same-site choices; ad popups link out.
+      const items = el.querySelectorAll
+        ? el.querySelectorAll("a, button, li, [role='menuitem'], [role='option']")
+        : [];
+      if (items.length < 2 || hasExternalLink(el)) return;
+      const hintText = `${el.id || ""} ${typeof el.className === "string" ? el.className : ""}`;
+      if (AD_HINT.test(hintText)) return;
       const style = getComputedStyle(el);
       if (style.display === "none" || style.visibility === "hidden" ||
           style.pointerEvents === "none") unhide(el);
+      // The cosmetic rule may sit on a wrapper instead of the menu.
+      let node = el.parentElement;
+      for (let i = 0; node && i < 2; i += 1) {
+        const nodeStyle = getComputedStyle(node);
+        if (nodeStyle.display === "none" || nodeStyle.visibility === "hidden") unhide(node);
+        node = node.parentElement;
+      }
     });
   }
 
@@ -271,7 +315,13 @@
       const target = event.target instanceof Element ? event.target : null;
       if (target && target.closest(
         "button, select, input, textarea, [role='button'], [role='menuitem'], [role='option']"
-      )) return;
+      )) {
+        // A menu may open (and be cosmetic-hidden) right after this tap.
+        lastUiClickAt = Date.now();
+        schedule();
+        window.setTimeout(check, 600);
+        return;
+      }
       for (const player of findPlayers()) {
         const playerRect = rectOf(player);
         if (!isLargeEnough(playerRect)) continue;

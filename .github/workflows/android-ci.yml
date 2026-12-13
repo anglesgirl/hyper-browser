@@ -101,12 +101,12 @@ jobs:
           grep -F 'listRuntimeExtensions().firstOrNull { it.id == guid }' "$repository"
           grep -F 'app.extensions.installBundledCatCatch()' "$activity"
           grep -F 'app.extensions.installBundledUBlockOrigin()' "$activity"
-          # Site fix: cosmetic filtering hides the rou.video sort
-          # dropdown; bundled uBlock must keep the no-cosmetic-filtering
-          # switch for that host (network blocking stays on).
+          # Site fix: rou.video sort dropdown is restored precisely in
+          # player-reveal; bundled uBlock must strip the old persisted
+          # no-cosmetic-filtering switch so ads stay hidden there.
           # Re-apply when updating bundled uBlock.
-          grep -F 'no-cosmetic-filtering: ${host} true' internal-pages/public/ublock-origin/js/start.js
-          grep -F "for ( const host of [ 'rou.video' ] )" internal-pages/public/ublock-origin/js/start.js
+          grep -F "line.trim() !== 'no-cosmetic-filtering: rou.video true'" internal-pages/public/ublock-origin/js/start.js
+          grep -F 'containsCaptcha(el)' internal-pages/public/player-reveal-content.js
           grep -F 'containsPlayer(el)' internal-pages/public/player-reveal-content.js
           grep -F 'GeckoRuntimeProvider.get(context)' "$activity"
           cmp -s "$extension_manifest" "$packaged_extension_manifest"
