@@ -77,7 +77,7 @@ internal class GeckoRenderedPageFetcher(
                 diagnosticCode = "renderer_host_not_allowed"
             )
         }
-        try {
+        return try {
             withTimeout(RENDER_TIMEOUT_MS) {
                 withContext(Dispatchers.Main.immediate) {
                     fetchOnMain(site, initialUrl)

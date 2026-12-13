@@ -35,7 +35,7 @@ internal object CatalogSearchProgress {
 
     fun record(token: String, result: CatalogSiteSearchResult) {
         if (token.isBlank()) return
-        entries[token]?.completed?.put(result.id, result.toJson())
+        entries[token]?.completed?.put(result.id, with(UnifiedCatalogSearch) { result.toJson() })
     }
 
     fun finish(token: String) {
