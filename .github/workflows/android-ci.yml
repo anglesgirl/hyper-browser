@@ -376,6 +376,54 @@ jobs:
           unzip -l "$apk" | grep -F 'assets/ublock-origin/assets/thirdparties/easylist/easylist.txt'
           unzip -p "$apk" assets/ublock-origin/LICENSE.txt | grep -F 'GNU GENERAL PUBLIC LICENSE'
 
+      - name: Verify default uBlock filter lists
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import zipfile
+          from pathlib import Path
+
+          app_registry_path = Path("app/src/main/assets/ublock-origin/assets/assets.json")
+          page_registry_path = Path("internal-pages/public/ublock-origin/assets/assets.json")
+          app_registry_bytes = app_registry_path.read_bytes()
+          assert app_registry_bytes == page_registry_path.read_bytes(), "uBlock list registry copies are out of sync"
+          registry = json.loads(app_registry_bytes)
+
+          apk = next(Path("app/build/outputs/apk/debug").glob("*.apk"))
+          with zipfile.ZipFile(apk) as archive:
+              apk_registry_path = "assets/ublock-origin/assets/assets.json"
+              assert apk_registry_path in archive.namelist(), "APK is missing the uBlock list registry"
+              apk_registry = json.loads(archive.read(apk_registry_path))
+          assert apk_registry == registry, "APK uBlock list registry differs from source"
+
+          core_lists = (
+              "ublock-filters",
+              "ublock-badware",
+              "ublock-privacy",
+              "ublock-unbreak",
+              "ublock-quick-fixes",
+          )
+          for list_id in (*core_lists, "easylist"):
+              assert list_id in registry, f"Missing expected enabled filter list: {list_id}"
+              assert registry[list_id].get("off") is not True, f"Expected {list_id} enabled by default"
+          assert registry["easyprivacy"].get("off") is True, "EasyPrivacy must remain optional and off by default"
+
+          disabled_tags = {"annoyances", "cookies", "social"}
+          for list_id, entry in registry.items():
+              if entry.get("content") != "filters":
+                  continue
+              tags = set((entry.get("tags") or "").split())
+              if (
+                  entry.get("group") in {"annoyances", "regions"}
+                  or entry.get("group2") in {"cookies", "social"}
+                  or tags.intersection(disabled_tags)
+              ):
+                  assert entry.get("off") is True, f"Expected opt-in list off by default: {list_id}"
+          print("uBlock defaults verified: core 5/5 and EasyList enabled; EasyPrivacy, Annoyances, Cookie Notices, social and regional lists opt-in.")
+          PY
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
