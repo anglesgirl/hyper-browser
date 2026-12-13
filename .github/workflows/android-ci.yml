@@ -271,6 +271,41 @@ jobs:
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --console=plain
 
+      - name: Sign push APK with configured Android key
+        if: github.event_name == 'push'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${ANDROID_KEYSTORE_BASE64:-}" || -z "${ANDROID_KEYSTORE_PASSWORD:-}" || -z "${ANDROID_KEY_ALIAS:-}" || -z "${ANDROID_KEY_PASSWORD:-}" ]]; then
+            echo "Missing existing Android signing secrets required for push APKs." >&2
+            exit 1
+          fi
+          apk="$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          test -n "$apk"
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          keystore="$RUNNER_TEMP/javbrowser-ci.keystore"
+          signed_apk="${apk%.apk}-shared-signed.apk"
+          trap 'rm -f "$keystore" "$signed_apk"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          "$build_tools/apksigner" sign \
+            --ks "$keystore" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$signed_apk" \
+            "$apk"
+          "$build_tools/apksigner" verify --verbose "$signed_apk"
+          signing_info="$("$build_tools/apksigner" verify --print-certs "$signed_apk")"
+          printf '%s\n' "$signing_info"
+          grep -Fq 'SHA-256 digest: 40903ef9838454743a5a6d1d232bcb3256d6259fe7bf43fddb491053d8e5950e' <<< "$signing_info"
+          mv "$signed_apk" "$apk"
+          echo "Push APK signed with the configured shared Android certificate."
+
       - name: Verify bundled Cat Catch and uBlock Origin assets in APK
         shell: bash
         run: |
