@@ -69,6 +69,9 @@ jobs:
       - name: Run sync tests
         run: pnpm test:sync
 
+      - name: Run player-reveal content script tests
+        run: node internal-pages/test/player-reveal.test.mjs
+
       - name: Run Android unit tests
         run: ./gradlew :app:testDebugUnitTest --console=plain
 
@@ -98,6 +101,13 @@ jobs:
           grep -F 'listRuntimeExtensions().firstOrNull { it.id == guid }' "$repository"
           grep -F 'app.extensions.installBundledCatCatch()' "$activity"
           grep -F 'app.extensions.installBundledUBlockOrigin()' "$activity"
+          # Site fix: cosmetic filtering hides the rou.video sort
+          # dropdown; bundled uBlock must keep the no-cosmetic-filtering
+          # switch for that host (network blocking stays on).
+          # Re-apply when updating bundled uBlock.
+          grep -F 'no-cosmetic-filtering: ${host} true' internal-pages/public/ublock-origin/js/start.js
+          grep -F "for ( const host of [ 'rou.video' ] )" internal-pages/public/ublock-origin/js/start.js
+          grep -F 'containsPlayer(el)' internal-pages/public/player-reveal-content.js
           grep -F 'GeckoRuntimeProvider.get(context)' "$activity"
           cmp -s "$extension_manifest" "$packaged_extension_manifest"
           cmp -s "$public_player_reveal" "$packaged_player_reveal"

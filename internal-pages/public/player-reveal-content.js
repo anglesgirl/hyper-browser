@@ -98,11 +98,27 @@
   // Decide whether the element covering the player is an ad/mask layer
   // rather than player UI. Player UI (transparent play button, control
   // bar) has none of these signals and is kept.
+  function containsPlayer(el) {
+    if (!el.querySelector) return false;
+    if (el.querySelector("video")) return true;
+    // A wrapper around a player-like iframe is the player, not a mask:
+    // 7mmtv-style embed players live in such wrappers, and hiding the
+    // wrapper hides the player itself.
+    for (const iframe of el.querySelectorAll("iframe")) {
+      const hint = `${iframe.id} ${iframe.className} ${iframe.getAttribute("src") || ""}`;
+      if (PLAYER_HINT.test(hint)) return true;
+    }
+    return false;
+  }
+
   function isAdOrMaskLayer(el, player, playerRect) {
     if (!el || el === player || el.contains(player) || player.contains(el)) return false;
     if (el === document.documentElement || el === document.body) return false;
     if (isSiteTosUi(el)) return false;
-    if (el.querySelector && el.querySelector("video")) return false;
+    if (containsPlayer(el)) return false;
+    // Menus/dropdowns are page UI, never a mask (rou.video sort menu).
+    if (el.querySelector &&
+        el.querySelector("select, [role='menu'], [role='listbox']")) return false;
     const layerRect = rectOf(el);
     if (!coversPlayer(layerRect, playerRect)) return false;
     const style = getComputedStyle(el);
@@ -135,7 +151,7 @@
     if (style.visibility === "hidden") player.style.setProperty("visibility", "visible", "important");
     if (Number(style.opacity) === 0) player.style.setProperty("opacity", "1", "important");
     if (style.position === "static") player.style.setProperty("position", "relative", "important");
-    player.style.setProperty("z-index", "2147483000", "important");
+    player.style.setProperty("z-index", "9999", "important");
     // The wrapper often carries the stacking context; raise it too when
     // it is roughly the player's size (not a whole page column).
     const parent = player.parentElement;
@@ -149,7 +165,7 @@
         if (parentStyle.position === "static") {
           parent.style.setProperty("position", "relative", "important");
         }
-        parent.style.setProperty("z-index", "2147483000", "important");
+        parent.style.setProperty("z-index", "9999", "important");
       }
     }
   }
@@ -183,11 +199,54 @@
     return removed > 0;
   }
 
+  // Cosmetic ad filters sometimes hide the player itself or a dropdown
+  // menu (display:none !important). Force those back visible; this only
+  // un-hides real players/menus, never ad creatives.
+  function unhide(el) {
+    const style = getComputedStyle(el);
+    if (style.display === "none") el.style.setProperty("display", "block", "important");
+    if (style.visibility === "hidden") el.style.setProperty("visibility", "visible", "important");
+    if (Number(style.opacity) === 0) el.style.setProperty("opacity", "1", "important");
+    if (style.pointerEvents === "none") el.style.setProperty("pointer-events", "auto", "important");
+  }
+
+  function unhideHiddenPlayersAndMenus() {
+    document.querySelectorAll("video, iframe").forEach((el) => {
+      const hint = `${el.id} ${el.className} ${el.getAttribute("src") || ""}`;
+      if (el.tagName === "IFRAME" && !PLAYER_HINT.test(hint)) return;
+      if (!el.getAttribute("src") && el.tagName === "IFRAME") return;
+      const style = getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") unhide(el);
+      // The wrapper may be the hidden node (cosmetic rule on container).
+      let node = el.parentElement;
+      for (let i = 0; node && i < 3; i += 1) {
+        const nodeStyle = getComputedStyle(node);
+        if (nodeStyle.display === "none" || nodeStyle.visibility === "hidden") unhide(node);
+        node = node.parentElement;
+      }
+    });
+    document.querySelectorAll(
+      "[role='menu'], [role='listbox'], .dropdown-menu, .dropdown-content, .select-menu"
+    ).forEach((el) => {
+      // Only revive a menu the page is trying to show: an expanded
+      // trigger, or the menu itself marked open/visible by class.
+      const expanded = document.querySelector("[aria-expanded='true']");
+      const markedOpen = /\b(open|show|visible|active)\b/i.test(
+        typeof el.className === "string" ? el.className : ""
+      );
+      if (!expanded && !markedOpen) return;
+      const style = getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" ||
+          style.pointerEvents === "none") unhide(el);
+    });
+  }
+
   function check() {
     if (checking) return;
     checking = true;
     try {
       preserveSiteTos();
+      unhideHiddenPlayersAndMenus();
       findPlayers().forEach((player) => revealPlayer(player));
     } catch { /* never break the page */ } finally {
       checking = false;
@@ -206,6 +265,13 @@
   // the layer and swallow that one click; the next tap reaches the player.
   document.addEventListener("click", (event) => {
     try {
+      // Never swallow clicks on real interactive UI (sort/dropdown
+      // buttons, selects, menu items): only ad click-catchers, which
+      // are plain layers or external anchors, get intercepted.
+      const target = event.target instanceof Element ? event.target : null;
+      if (target && target.closest(
+        "button, select, input, textarea, [role='button'], [role='menuitem'], [role='option']"
+      )) return;
       for (const player of findPlayers()) {
         const playerRect = rectOf(player);
         if (!isLargeEnough(playerRect)) continue;
