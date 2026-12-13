@@ -175,7 +175,6 @@ function HomePage() {
   const searchRequestId = useRef(0);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
-  const [diagnosticExportMessage, setDiagnosticExportMessage] = useState("");
   const [searchResponse, setSearchResponse] = useState<SearchResponse | null>(null);
   const [searchProgress, setSearchProgress] = useState<SearchProgress | null>(null);
   const [searchQueryText, setSearchQueryText] = useState("");
@@ -253,7 +252,6 @@ function HomePage() {
     setPage("search");
     setSearching(true);
     setSearchError("");
-    setDiagnosticExportMessage("");
     setSearchResponse(null);
     setSearchProgress(null);
     setSearchQueryText(text);
@@ -294,20 +292,6 @@ function HomePage() {
     }
   }, []);
 
-  async function exportSearchDiagnostics() {
-    const runId = searchResponse?.diagnosticRunId;
-    if (!runId) {
-      setDiagnosticExportMessage("当前搜索没有可导出的诊断记录，请重新搜索后再试。");
-      return;
-    }
-    setDiagnosticExportMessage("正在打开系统保存位置…");
-    try {
-      const result = await window.hyperBrowser.exportCatalogDiagnostics(runId);
-      setDiagnosticExportMessage(result.canceled ? "已取消导出。" : result.message || "诊断 JSON 已保存。");
-    } catch (error) {
-      setDiagnosticExportMessage(error instanceof Error ? error.message : "诊断日志导出失败。");
-    }
-  }
 
   async function testCloudflareTrace(siteId: string) {
     const runId = searchResponse?.diagnosticRunId;
@@ -468,14 +452,6 @@ function HomePage() {
           {(searchResponse || searchProgress) && (
             <>
               <p className="result-summary">{searchResponse ? `${searchResponse.mode === "code" ? "番号优先匹配" : "关键词搜索"} · 已完成 ${searchResponse.results.length - (searchResponse.timedOutSites || 0)}/${searchResponse.results.length} 个站点${searchResponse.timedOutSites ? ` · ${searchResponse.timedOutSites} 个站点到时限后已停止` : ""}` : `已完成 ${searchProgress?.completedCount ?? 0}/${searchProgress?.totalCount ?? 0} 个站点，其余查询中…`}</p>
-              {searchResponse && <div className="diagnostic-export-card">
-                <p>导出文件会包含本次搜索词、各站耗时、HTTP/Gecko 错误和页面识别计数；不会包含 Cookie、页面 HTML、结果标题或结果链接。分享前请确认搜索词可提供。</p>
-                <p>双路径 trace 仅在你点击某站按钮后执行：先用普通非私密 GeckoSession 打开，再由匿名 GeckoWebExecutor 请求同一个 <code>/cdn-cgi/trace</code> URL。Session 使用普通浏览 profile 上下文，可能携带该站点已有 Cookie；目标站/CDN 会看到两条连接的出口 IP。Session 回调不提供 HTTP 状态码和响应头，因此该路径只能报告部分验证结果。普通搜索不会自动探测，也不会改变搜索结果或 ECH 设置。</p>
-                <button className="secondary-button" type="button" onClick={() => void exportSearchDiagnostics()} disabled={!searchResponse.diagnosticRunId || diagnosticExportMessage === "正在打开系统保存位置…"}>
-                  {diagnosticExportMessage === "正在打开系统保存位置…" ? "准备导出…" : "导出诊断 JSON"}
-                </button>
-                {diagnosticExportMessage && <span role="status">{diagnosticExportMessage}</span>}
-              </div>}
               <div className="site-results">
                 {(searchResponse?.results ?? searchProgress?.results ?? []).map((result) => (
                   <details className={`site-result status-${result.status}`} key={result.id} open={result.status === "results"}>
