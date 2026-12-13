@@ -163,3 +163,9 @@ details[open] > summary .result-chevron { transform: rotate(90deg); }
   .quick-card { padding: 8px; }
   .quick-icon { width: 32px; height: 32px; }
 }
+
+/* Long unified-search lists (9+ sites x ~24 cards): let the engine
+   skip layout/paint for off-screen sections instead of rendering
+   every card and cover up front. */
+.site-result, .ranking-source { content-visibility: auto; contain-intrinsic-size: auto 480px; }
+.search-item { content-visibility: auto; contain-intrinsic-size: auto 76px; }

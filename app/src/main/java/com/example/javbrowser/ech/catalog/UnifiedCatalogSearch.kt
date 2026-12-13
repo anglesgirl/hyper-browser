@@ -438,6 +438,7 @@ object UnifiedCatalogSearch {
                     site.withCurrentHost(alias)
                 }
                 val completed = ConcurrentHashMap<String, CatalogSiteSearchResult>()
+                val traces = ConcurrentHashMap<String, CatalogSiteDiagnosticTrace>()
                 val semaphore = Semaphore(MAX_CONCURRENT_SITE_SEARCHES)
                 val jobs = activeSites.map { site ->
                     async(Dispatchers.IO) {
@@ -447,6 +448,10 @@ object UnifiedCatalogSearch {
                                 // Per-site budget: one hung site must not
                                 // eat the whole 45s deadline in silence;
                                 // the stage tracker says where it stuck.
+                                val trace = CatalogSiteDiagnosticTrace(
+                                    site, term, site.searchUrlFor(term)
+                                )
+                                traces[site.id] = trace
                                 withTimeoutOrNull(siteTimeoutMs) {
                                     searchSite(
                                         site,
@@ -455,9 +460,12 @@ object UnifiedCatalogSearch {
                                         pageFetcher,
                                         renderedPageFetcher,
                                         onDomainAliasVerified,
-                                        onStage = { stage -> siteStages[site.id] = stage }
+                                        onStage = { stage -> siteStages[site.id] = stage },
+                                        trace = trace
                                     )
-                                } ?: siteTimeoutResult(site, term, siteStages[site.id], siteTimeoutMs)
+                                } ?: siteTimeoutResult(
+                                    site, term, siteStages[site.id], siteTimeoutMs, trace
+                                )
                             }
                         } catch (error: CancellationException) {
                             throw error
@@ -487,7 +495,9 @@ object UnifiedCatalogSearch {
                 }
                 activeSites.map { site ->
                     completed[site.id]
-                        ?: timedOutSiteResult(site, term, searchDeadlineMs, siteStages[site.id])
+                        ?: timedOutSiteResult(
+                            site, term, searchDeadlineMs, siteStages[site.id], traces[site.id]
+                        )
                 }
             }
             } finally {
@@ -543,10 +553,11 @@ object UnifiedCatalogSearch {
         site: CatalogSearchSite,
         term: String,
         searchDeadlineMs: Long,
-        stage: String? = null
+        stage: String? = null,
+        existingTrace: CatalogSiteDiagnosticTrace? = null
     ): CatalogSiteSearchResult {
         val url = site.searchUrlFor(term)
-        val trace = CatalogSiteDiagnosticTrace(site, term, url)
+        val trace = existingTrace ?: CatalogSiteDiagnosticTrace(site, term, url)
         trace.recordFetch(
             phase = "search",
             outcome = "deadline",
@@ -571,10 +582,15 @@ object UnifiedCatalogSearch {
         site: CatalogSearchSite,
         term: String,
         stage: String?,
-        siteTimeoutMs: Long = SITE_TIMEOUT_MS
+        siteTimeoutMs: Long = SITE_TIMEOUT_MS,
+        existingTrace: CatalogSiteDiagnosticTrace? = null
     ): CatalogSiteSearchResult {
         val url = site.searchUrlFor(term)
-        val trace = CatalogSiteDiagnosticTrace(site, term, url)
+        // Reuse the in-flight trace: fetches/parses recorded before the
+        // timeout (e.g. avjoy static page, then rendered hang) are the
+        // evidence needed to tell why the site died; discarding them
+        // left only "deadline, rendered stage" (vc952068).
+        val trace = existingTrace ?: CatalogSiteDiagnosticTrace(site, term, url)
         val message = "本站搜索超过 ${siteTimeoutMs / 1000} 秒上限" +
             (stage?.let { "（卡在 $it 阶段）" } ?: "") + "，已停止本站并保留其他站点结果"
         trace.recordFetch(
@@ -646,10 +662,11 @@ object UnifiedCatalogSearch {
         pageFetcher: CatalogPageFetcher,
         renderedPageFetcher: CatalogPageFetcher?,
         onDomainAliasVerified: (CatalogSearchSite, String) -> Unit,
-        onStage: (String) -> Unit = {}
+        onStage: (String) -> Unit = {},
+        trace: CatalogSiteDiagnosticTrace =
+            CatalogSiteDiagnosticTrace(site, term, site.searchUrlFor(term))
     ): CatalogSiteSearchResult {
         val url = site.searchUrlFor(term)
-        val trace = CatalogSiteDiagnosticTrace(site, term, url)
         var verifiedDomainAlias: String? = null
         fun result(status: String, message: String, items: List<CatalogSearchItem> = emptyList()) =
             CatalogSiteSearchResult(site.id, site.name, url, status, message, items, trace.finish(status))

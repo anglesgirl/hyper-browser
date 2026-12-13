@@ -21,6 +21,11 @@ internal object CatalogSearchProgress {
     ) {
         val completed = ConcurrentHashMap<String, JSONObject>()
         @Volatile var done: Boolean = false
+        // Polls arrive every 700ms on the bridge thread; rebuilding
+        // (and re-serializing) every completed site's JSON each time
+        // is wasted main-thread work. Cache until progress changes.
+        @Volatile var cachedKey: String = ""
+        @Volatile var cachedSnapshot: JSONObject? = null
     }
 
     private val entries = ConcurrentHashMap<String, Entry>()
@@ -52,6 +57,8 @@ internal object CatalogSearchProgress {
                 .put("totalCount", 0)
                 .put("results", JSONArray())
                 .put("pending", JSONArray())
+        val cacheKey = "${entry.completed.size}:${entry.done}"
+        entry.cachedSnapshot?.takeIf { entry.cachedKey == cacheKey }?.let { return it }
         val results = JSONArray()
         val pending = JSONArray()
         entry.siteOrder.forEach { (id, name) ->
@@ -62,13 +69,16 @@ internal object CatalogSearchProgress {
                 pending.put(JSONObject().put("id", id).put("name", name))
             }
         }
-        return JSONObject()
+        val snapshot = JSONObject()
             .put("found", true)
             .put("done", entry.done)
             .put("completedCount", entry.completed.size)
             .put("totalCount", entry.siteOrder.size)
             .put("results", results)
             .put("pending", pending)
+        entry.cachedKey = cacheKey
+        entry.cachedSnapshot = snapshot
+        return snapshot
     }
 
     private fun prune() {

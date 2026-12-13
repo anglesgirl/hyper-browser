@@ -195,9 +195,14 @@ private class PullRefreshGeckoContainer(context: Context) : FrameLayout(context)
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            geckoView.isFocusable = true
-            geckoView.isFocusableInTouchMode = true
-            geckoView.requestFocusFromTouch()
+            // Only grab focus when we don't already have it: re-requesting
+            // on every touch can restart the IME/input connection and
+            // make page inputs feel dead mid-typing.
+            if (!geckoView.hasFocus()) {
+                geckoView.isFocusable = true
+                geckoView.isFocusableInTouchMode = true
+                geckoView.requestFocusFromTouch()
+            }
             onContentTouchStarted()
             lastContentDragY = event.rawY
         } else if (event.actionMasked == MotionEvent.ACTION_MOVE) {

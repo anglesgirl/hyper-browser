@@ -40,6 +40,14 @@
     if (message.type !== "catalog.rendered.read") return;
 
     const fullHtml = document.documentElement?.outerHTML ?? "";
+    // Cheap FNV-1a hash so native can skip re-parsing an unchanged DOM
+    // on every readiness poll (full Jsoup parse per 500ms x 3 sessions
+    // was a visible jank source during unified search).
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < fullHtml.length; i += 1) {
+      hash ^= fullHtml.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
     port.postMessage({
       target: SESSION_COMMAND_TARGET,
       requestId: message.requestId,
@@ -48,6 +56,8 @@
         url: location.href,
         html: fullHtml.slice(0, MAX_HTML_CHARS),
         truncated: fullHtml.length > MAX_HTML_CHARS,
+        htmlHash: (hash >>> 0).toString(16),
+        htmlLength: fullHtml.length,
       },
     });
   }

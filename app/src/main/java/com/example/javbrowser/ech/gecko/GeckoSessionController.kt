@@ -859,7 +859,14 @@ class GeckoSessionController(
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
-                _state.value = _state.value.copy(loadProgress = progress.coerceIn(0, 100))
+                // Gecko fires progress very frequently; every emission
+                // recomposes the whole browser chrome. Bucket to 5%
+                // steps (0/100 always pass) to keep typing/scrolling
+                // smooth while the bar still moves.
+                val bucketed = bucketLoadProgress(progress)
+                if (bucketed != _state.value.loadProgress) {
+                    _state.value = _state.value.copy(loadProgress = bucketed)
+                }
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
@@ -1204,10 +1211,12 @@ class GeckoSessionController(
         session.setFocused(true)
         session.setPriorityHint(GeckoSession.PRIORITY_HIGH)
         view?.apply {
-            isFocusable = true
-            isFocusableInTouchMode = true
-            requestFocusFromTouch()
-            requestFocus()
+            if (!hasFocus()) {
+                isFocusable = true
+                isFocusableInTouchMode = true
+                requestFocusFromTouch()
+                requestFocus()
+            }
             post {
                 this@GeckoSessionController.session.setActive(true)
                 this@GeckoSessionController.session.setFocused(true)
@@ -1595,6 +1604,12 @@ class GeckoSessionController(
                     .suspendMediaWhenInactive(false)
                     .build()
             )
+
+        /** 5% buckets for load progress; 0 and 100 always exact. */
+        internal fun bucketLoadProgress(progress: Int): Int {
+            val clamped = progress.coerceIn(0, 100)
+            return if (clamped == 0 || clamped == 100) clamped else (clamped / 5) * 5
+        }
 
         fun isHomeUrl(url: String): Boolean = url == HOME_URL
         fun isSettingsUrl(url: String): Boolean = url == SETTINGS_URL

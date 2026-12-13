@@ -112,4 +112,14 @@ class GeckoSessionControllerTest {
             )
         )
     }
+
+    @Test
+    fun loadProgressIsBucketedToAvoidRecomposeStorm() {
+        assertEquals(0, GeckoSessionController.bucketLoadProgress(0))
+        assertEquals(0, GeckoSessionController.bucketLoadProgress(3))
+        assertEquals(5, GeckoSessionController.bucketLoadProgress(7))
+        assertEquals(95, GeckoSessionController.bucketLoadProgress(99))
+        assertEquals(100, GeckoSessionController.bucketLoadProgress(100))
+        assertEquals(100, GeckoSessionController.bucketLoadProgress(140))
+    }
 }

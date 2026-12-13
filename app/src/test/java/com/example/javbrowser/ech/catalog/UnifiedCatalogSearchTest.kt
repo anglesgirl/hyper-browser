@@ -1137,4 +1137,59 @@ class UnifiedCatalogSearchTest {
         assertEquals("site_timeout", fetch.getString("diagnosticCode"))
         assertEquals("static", fetch.getString("diagnosticStage"))
     }
+
+    @Test
+    fun siteTimeoutKeepsFetchesAndParsesRecordedBeforeTimeout() = runBlocking {
+        // avjoy vc952068: static page returned unrecognized, rendered
+        // fallback hung, and the timeout result discarded the trace,
+        // leaving only "deadline / rendered stage" with no evidence.
+        val response = UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { _, url ->
+                CatalogFetchOutcome.Page(200, url, "<html><body><div>shell</div></body></html>")
+            },
+            renderedPageFetcher = CatalogPageFetcher { _, url ->
+                delay(2_000)
+                CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+            },
+            siteTimeoutMs = 400
+        )
+        val report = org.json.JSONObject(CatalogDiagnosticStore.get(response.getString("diagnosticRunId"))!!)
+        val sites = report.getJSONArray("sites")
+        val avjoy = (0 until sites.length())
+            .map { sites.getJSONObject(it) }
+            .first { it.getString("siteId") == "avjoy" }
+        val fetches = avjoy.getJSONArray("fetches")
+        val phases = (0 until fetches.length()).map { fetches.getJSONObject(it).getString("phase") }
+        assertTrue("static fetch kept: $phases", "static" in phases)
+        assertEquals("search", phases.last())
+        assertEquals(
+            "site_timeout",
+            fetches.getJSONObject(fetches.length() - 1).getString("diagnosticCode")
+        )
+        assertTrue(avjoy.getJSONArray("parses").length() >= 1)
+    }
+
+    @Test
+    fun snapshotPollingFinishesOnSettledDomWithoutCards() {
+        // jable/javday vc952068: shell DOM, signature null forever,
+        // burned the full snapshot wait. Identical DOM for ~5s ends it.
+        assertFalse(
+            GeckoRenderedPageFetcher.snapshotShouldFinish(null, false, 3, false)
+        )
+        assertTrue(
+            GeckoRenderedPageFetcher.snapshotShouldFinish(
+                null, false, GeckoRenderedPageFetcher.STABLE_IDENTICAL_POLLS, false
+            )
+        )
+        assertTrue(
+            GeckoRenderedPageFetcher.snapshotShouldFinish("blocked", false, 0, false)
+        )
+        assertTrue(
+            GeckoRenderedPageFetcher.snapshotShouldFinish("cards:a", true, 0, false)
+        )
+        assertFalse(
+            GeckoRenderedPageFetcher.snapshotShouldFinish("cards:a", false, 0, false)
+        )
+    }
 }

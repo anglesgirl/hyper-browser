@@ -1,4 +1,4 @@
-import React, { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../hyper-browser";
 import "../styles.css";
@@ -125,6 +125,45 @@ function traceRuntimeSummary(evidence?: TraceRuntimeConfigEvidence): string {
   return `${runtime} · live DoH=${mode} · ECH 创建输入=${echInput} · 当前生成文件=${echFile}（与创建输入${snapshotMatch}）· ${readback}`;
 }
 
+// Owns the query text locally: keystrokes re-render only this form,
+// never the (potentially 200+ card) results tree, and progress-poll
+// re-renders of the parent cannot reset the input or its IME
+// composition state.
+const CatalogSearchForm = React.memo(function CatalogSearchForm({
+  searching,
+  onSubmitText,
+}: {
+  searching: boolean;
+  onSubmitText: (text: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  return (
+    <form
+      className="catalog-search"
+      role="search"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmitText(query);
+      }}
+    >
+      <span className="search-symbol" aria-hidden="true">⌕</span>
+      <input
+        aria-label="搜索片名或番号"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder="搜索片名 / 番号"
+        autoComplete="off"
+        autoCapitalize="none"
+        autoCorrect="off"
+        enterKeyHint="search"
+        spellCheck={false}
+      />
+      {query && <button className="clear-search" type="button" aria-label="清除" onClick={() => setQuery("")}>×</button>}
+      <button className="search-submit" type="submit" disabled={searching}>{searching ? "搜索中" : "搜索"}</button>
+    </form>
+  );
+});
+
 function HomePage() {
   const [recentPages, setRecentPages] = useState<RecentPage[]>([]);
   const [sites, setSites] = useState<CatalogSite[]>([]);
@@ -133,7 +172,6 @@ function HomePage() {
   const [catCatchLoading, setCatCatchLoading] = useState(true);
   const [catCatchError, setCatCatchError] = useState("");
   const [page, setPage] = useState<Page>("home");
-  const [query, setQuery] = useState("");
   const searchRequestId = useRef(0);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
@@ -202,10 +240,9 @@ function HomePage() {
     return rankingFilter === "ALL" ? sections : sections.filter((section) => section.category === rankingFilter);
   }, [rankings, rankingFilter]);
 
-  async function submitSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  const submitSearch = React.useCallback(async (rawText: string) => {
     const requestId = ++searchRequestId.current;
-    const text = query.trim();
+    const text = rawText.trim();
     if (!text) {
       setSearching(false);
       setSearchResponse(null);
@@ -226,12 +263,18 @@ function HomePage() {
     // search runs, so finished sites show immediately instead of
     // after the slowest site / 45s deadline.
     const progressToken = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    let lastProgressKey = "";
     const pollTimer = window.setInterval(() => {
       void window.hyperBrowser.requestCatalogSearchProgress(progressToken)
         .then((progress) => {
-          if (requestId === searchRequestId.current && progress.found) {
-            setSearchProgress(progress);
-          }
+          if (requestId !== searchRequestId.current || !progress.found) return;
+          // Skip identical snapshots: re-rendering the whole results
+          // tree every 700ms (even with no new site) janks scrolling
+          // and can disturb IME composition in the search input.
+          const key = `${progress.completedCount}/${progress.totalCount}:${progress.results.map((r) => r.id).join(",")}`;
+          if (key === lastProgressKey) return;
+          lastProgressKey = key;
+          setSearchProgress(progress);
         })
         .catch(() => undefined);
     }, 700);
@@ -249,7 +292,7 @@ function HomePage() {
       window.clearInterval(pollTimer);
       if (requestId === searchRequestId.current) setSearching(false);
     }
-  }
+  }, []);
 
   async function exportSearchDiagnostics() {
     const runId = searchResponse?.diagnosticRunId;
@@ -343,20 +386,8 @@ function HomePage() {
         </nav>
       </header>
 
-      <form className="catalog-search" onSubmit={submitSearch} role="search">
-        <span className="search-symbol" aria-hidden="true">⌕</span>
-        <input
-          aria-label="搜索片名或番号"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="搜索片名 / 番号"
-          autoComplete="off"
-          spellCheck={false}
-        />
-        {query && <button className="clear-search" type="button" aria-label="清除" onClick={() => setQuery("")}>×</button>}
-        <button className="search-submit" type="submit" disabled={searching}>{searching ? "搜索中" : "搜索"}</button>
-      </form>
-      <p className="search-hint">综合搜索覆盖 14 个原版站点并分批查询；最多等待 45 秒，超时会返回已完成结果。</p>
+      <CatalogSearchForm searching={searching} onSubmitText={submitSearch} />
+      <p className="search-hint">综合搜索覆盖 12 个站点，结果逐站显示；慢站超时不挡已完成结果。</p>
 
       {page === "home" && (
         <>
@@ -486,7 +517,7 @@ function HomePage() {
                         <div className="search-item-list">
                           {result.items.map((item) => (
                             <a className="search-item" href={item.url} key={item.url}>
-                              {item.coverUrl && <img src={item.coverUrl} alt="" loading="lazy" onError={(event) => { event.currentTarget.style.display = "none"; }} />}
+                              {item.coverUrl && <img src={item.coverUrl} alt="" loading="lazy" decoding="async" width={53} height={67} fetchPriority="low" onError={(event) => { event.currentTarget.style.display = "none"; }} />}
                               <span className="search-item-copy">
                                 <strong>{item.title}</strong>
                                 {item.code && <small className="item-code">{item.code}</small>}
@@ -550,7 +581,7 @@ function HomePage() {
                       {section.items.map((item, index) => (
                         <a className="ranking-item" href={item.linkUrl || section.sourceUrl} key={`${section.id}-${item.rank ?? index}-${item.code || item.title}`}>
                           <span className="rank-number">{item.rank ?? index + 1}</span>
-                          {item.imageUrl && <img src={item.imageUrl} alt="" loading="lazy" onError={(event) => { event.currentTarget.style.display = "none"; }} />}
+                          {item.imageUrl && <img src={item.imageUrl} alt="" loading="lazy" decoding="async" width={53} height={67} fetchPriority="low" onError={(event) => { event.currentTarget.style.display = "none"; }} />}
                           <span className="ranking-item-copy">
                             <strong>{item.title || "未命名条目"}</strong>
                             {item.code && <small className="item-code">{item.code}</small>}

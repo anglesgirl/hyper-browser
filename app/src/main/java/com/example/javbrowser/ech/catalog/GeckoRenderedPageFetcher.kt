@@ -5,6 +5,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -131,6 +133,8 @@ internal class GeckoRenderedPageFetcher(
         }
 
         var previousSignature: String? = null
+        var previousHtmlHash: String? = null
+        var identicalPolls = 0
 
         fun requestSnapshotWhenPortReady(deadline: Long) {
             if (finished.get()) return
@@ -179,21 +183,55 @@ internal class GeckoRenderedPageFetcher(
                             )
                             else -> {
                                 // JS-rendered cards can arrive after page-stop;
-                                // wait for a stable ready signature (upstream
-                                // polls DOM readiness) instead of one snapshot.
-                                val signature = UnifiedCatalogSearch
-                                    .catalogSnapshotSignature(site, html, finalUrl)
-                                val stable = signature != null && signature == previousSignature
-                                previousSignature = signature
-                                if (signature == "blocked" || stable ||
-                                    SystemClock.uptimeMillis() >= deadline
-                                ) {
-                                    finish(CatalogFetchOutcome.Page(null, finalUrl, html))
+                                // wait for a stable ready signature instead of
+                                // one snapshot. But re-parsing the full HTML
+                                // with Jsoup on every poll (x3 sessions) was
+                                // a jank source, and a DOM that has not
+                                // changed for ~5s is not about to grow cards:
+                                // skip the parse while the content-script
+                                // hash is unchanged, compute signatures off
+                                // the main thread, and finish early on a
+                                // settled DOM (jable/javday shells burned
+                                // the full 12s snapshot wait, vc952068).
+                                val htmlHash = payload.optString("htmlHash")
+                                    .takeIf { it.isNotBlank() }
+                                    ?.let { "$it:${payload.optInt("htmlLength")}" }
+                                val unchanged = htmlHash != null && htmlHash == previousHtmlHash
+                                if (unchanged) {
+                                    identicalPolls += 1
                                 } else {
-                                    mainHandler.postDelayed(
-                                        { requestSnapshotWhenPortReady(deadline) },
-                                        SNAPSHOT_POLL_MS
-                                    )
+                                    identicalPolls = 0
+                                    previousHtmlHash = htmlHash
+                                }
+                                fun decide(signature: String?) {
+                                    if (finished.get()) return
+                                    val stable = signature != null &&
+                                        signature == previousSignature
+                                    previousSignature = signature
+                                    if (snapshotShouldFinish(
+                                            signature = signature,
+                                            stableSignature = stable,
+                                            identicalPolls = identicalPolls,
+                                            deadlineReached =
+                                                SystemClock.uptimeMillis() >= deadline
+                                        )
+                                    ) {
+                                        finish(CatalogFetchOutcome.Page(null, finalUrl, html))
+                                    } else {
+                                        mainHandler.postDelayed(
+                                            { requestSnapshotWhenPortReady(deadline) },
+                                            SNAPSHOT_POLL_MS
+                                        )
+                                    }
+                                }
+                                if (unchanged) {
+                                    decide(previousSignature)
+                                } else {
+                                    CoroutineScope(Dispatchers.Default).launch {
+                                        val signature = UnifiedCatalogSearch
+                                            .catalogSnapshotSignature(site, html, finalUrl)
+                                        mainHandler.post { decide(signature) }
+                                    }
                                 }
                             }
                         }
@@ -286,7 +324,23 @@ internal class GeckoRenderedPageFetcher(
         }
     }
 
-    private companion object {
+    internal companion object {
+        /**
+         * Finish snapshot polling when the page is blocked, the ready
+         * signature is stable, the DOM has been byte-identical for
+         * [STABLE_IDENTICAL_POLLS] polls (~5s: settled shell, cards are
+         * not coming), or the snapshot deadline is reached.
+         */
+        internal fun snapshotShouldFinish(
+            signature: String?,
+            stableSignature: Boolean,
+            identicalPolls: Int,
+            deadlineReached: Boolean
+        ): Boolean =
+            signature == "blocked" || stableSignature || deadlineReached ||
+                identicalPolls >= STABLE_IDENTICAL_POLLS
+
+        const val STABLE_IDENTICAL_POLLS = 6
         const val MAX_CONCURRENT_RENDERERS = 3
         const val MAX_RENDERED_HTML_CHARS = 2_000_000
         const val MAX_RENDERED_BODY_BYTES = 2 * 1024 * 1024
@@ -295,7 +349,7 @@ internal class GeckoRenderedPageFetcher(
         const val DOM_SETTLE_DELAY_MS = 1_000L
         const val SESSION_PORT_WAIT_MS = 8_000L
         const val SNAPSHOT_WAIT_MS = 12_000L
-        const val SNAPSHOT_POLL_MS = 500L
+        const val SNAPSHOT_POLL_MS = 800L
         const val SESSION_PORT_RETRY_MS = 100L
         val renderSlots = Semaphore(MAX_CONCURRENT_RENDERERS)
     }
