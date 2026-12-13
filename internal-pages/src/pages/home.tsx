@@ -4,7 +4,7 @@ import "../hyper-browser";
 import "../styles.css";
 
 type RecentPage = { title?: string; url: string; visitedAt?: string };
-type CatalogSite = { id: string; name: string; homeUrl: string };
+type CatalogSite = { id: string; name: string; homeUrl: string; excludedFromUnifiedSearch?: boolean };
 type SearchItem = { title: string; url: string; coverUrl: string | null; code: string | null; tags: string[] };
 type SiteResult = {
   id: string;
@@ -15,6 +15,14 @@ type SiteResult = {
   items: SearchItem[];
 };
 type SearchResponse = { query: string; normalizedQuery: string; mode: "keyword" | "code"; diagnosticRunId?: string; timedOutSites?: number; results: SiteResult[] };
+type SearchProgress = {
+  found: boolean;
+  done: boolean;
+  completedCount: number;
+  totalCount: number;
+  results: SiteResult[];
+  pending: { id: string; name: string }[];
+};
 type TraceFields = { h: string; sni: string; http: string; tls: string; colo: string; loc: string; kex: string };
 type TraceRuntimeConfigEvidence = {
   runtimeMatchesProviderSingleton?: boolean;
@@ -131,6 +139,8 @@ function HomePage() {
   const [searchError, setSearchError] = useState("");
   const [diagnosticExportMessage, setDiagnosticExportMessage] = useState("");
   const [searchResponse, setSearchResponse] = useState<SearchResponse | null>(null);
+  const [searchProgress, setSearchProgress] = useState<SearchProgress | null>(null);
+  const [searchQueryText, setSearchQueryText] = useState("");
   const [traceProbeResults, setTraceProbeResults] = useState<Record<string, TraceProbeResult>>({});
   const [traceProbeBusySiteId, setTraceProbeBusySiteId] = useState<string | null>(null);
   const [rankings, setRankings] = useState<Rankings | null>(null);
@@ -208,10 +218,25 @@ function HomePage() {
     setSearchError("");
     setDiagnosticExportMessage("");
     setSearchResponse(null);
+    setSearchProgress(null);
+    setSearchQueryText(text);
     setTraceProbeResults({});
     setTraceProbeBusySiteId(null);
+    // Incremental display: poll per-site progress while the blocking
+    // search runs, so finished sites show immediately instead of
+    // after the slowest site / 45s deadline.
+    const progressToken = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const pollTimer = window.setInterval(() => {
+      void window.hyperBrowser.requestCatalogSearchProgress(progressToken)
+        .then((progress) => {
+          if (requestId === searchRequestId.current && progress.found) {
+            setSearchProgress(progress);
+          }
+        })
+        .catch(() => undefined);
+    }, 700);
     try {
-      const result = await window.hyperBrowser.searchCatalog(text);
+      const result = await window.hyperBrowser.searchCatalog(text, progressToken);
       if (requestId === searchRequestId.current) setSearchResponse(result);
       void window.hyperBrowser.requestCatalogSites().then((updatedSites) => {
         if (requestId === searchRequestId.current) setSites(updatedSites);
@@ -221,6 +246,7 @@ function HomePage() {
         setSearchError(error instanceof Error ? error.message : "综合搜索暂时失败，请检查网络后重试。");
       }
     } finally {
+      window.clearInterval(pollTimer);
       if (requestId === searchRequestId.current) setSearching(false);
     }
   }
@@ -403,25 +429,25 @@ function HomePage() {
       {page === "search" && (
         <section className="results-section" aria-labelledby="results-title">
           <div className="section-heading results-heading">
-            <div><p className="eyebrow">UNIFIED SEARCH</p><h2 id="results-title">{searchResponse ? `“${searchResponse.query}” 搜索结果` : "综合搜索"}</h2></div>
+            <div><p className="eyebrow">UNIFIED SEARCH</p><h2 id="results-title">{searchResponse ? `“${searchResponse.query}” 搜索结果` : searchQueryText ? `“${searchQueryText}” 搜索结果` : "综合搜索"}</h2></div>
             <button className="text-button" type="button" onClick={() => { setPage("home"); setSearchError(""); }}>返回首页</button>
           </div>
-          {searching && <div className="loading-state"><span className="loading-dot" />正在分批查询 14 个站点（最多 45 秒；超时返回已完成结果）…</div>}
+          {searching && <div className="loading-state"><span className="loading-dot" />正在查询站点{searchProgress ? `（已完成 ${searchProgress.completedCount}/${searchProgress.totalCount}，结果逐站显示）` : "（结果逐站显示）"}…</div>}
           {searchError && <p className="error-state">{searchError}</p>}
-          {searchResponse && (
+          {(searchResponse || searchProgress) && (
             <>
-              <p className="result-summary">{searchResponse.mode === "code" ? "番号优先匹配" : "关键词搜索"} · 已完成 {searchResponse.results.length - (searchResponse.timedOutSites || 0)}/{searchResponse.results.length} 个站点{searchResponse.timedOutSites ? ` · ${searchResponse.timedOutSites} 个站点到时限后已停止` : ""}</p>
-              <div className="diagnostic-export-card">
+              <p className="result-summary">{searchResponse ? `${searchResponse.mode === "code" ? "番号优先匹配" : "关键词搜索"} · 已完成 ${searchResponse.results.length - (searchResponse.timedOutSites || 0)}/${searchResponse.results.length} 个站点${searchResponse.timedOutSites ? ` · ${searchResponse.timedOutSites} 个站点到时限后已停止` : ""}` : `已完成 ${searchProgress?.completedCount ?? 0}/${searchProgress?.totalCount ?? 0} 个站点，其余查询中…`}</p>
+              {searchResponse && <div className="diagnostic-export-card">
                 <p>导出文件会包含本次搜索词、各站耗时、HTTP/Gecko 错误和页面识别计数；不会包含 Cookie、页面 HTML、结果标题或结果链接。分享前请确认搜索词可提供。</p>
                 <p>双路径 trace 仅在你点击某站按钮后执行：先用普通非私密 GeckoSession 打开，再由匿名 GeckoWebExecutor 请求同一个 <code>/cdn-cgi/trace</code> URL。Session 使用普通浏览 profile 上下文，可能携带该站点已有 Cookie；目标站/CDN 会看到两条连接的出口 IP。Session 回调不提供 HTTP 状态码和响应头，因此该路径只能报告部分验证结果。普通搜索不会自动探测，也不会改变搜索结果或 ECH 设置。</p>
                 <button className="secondary-button" type="button" onClick={() => void exportSearchDiagnostics()} disabled={!searchResponse.diagnosticRunId || diagnosticExportMessage === "正在打开系统保存位置…"}>
                   {diagnosticExportMessage === "正在打开系统保存位置…" ? "准备导出…" : "导出诊断 JSON"}
                 </button>
                 {diagnosticExportMessage && <span role="status">{diagnosticExportMessage}</span>}
-              </div>
+              </div>}
               <div className="site-results">
-                {searchResponse.results.map((result, index) => (
-                  <details className={`site-result status-${result.status}`} key={result.id} open={result.status === "results" && index < 3}>
+                {(searchResponse?.results ?? searchProgress?.results ?? []).map((result) => (
+                  <details className={`site-result status-${result.status}`} key={result.id} open={result.status === "results"}>
                     <summary>
                       <span className="result-site-name">{result.name}</span>
                       <span className={`status-pill status-pill-${result.status}`}>{statusLabel(result.status)}{result.items.length > 0 ? ` · ${result.items.length}` : ""}</span>
@@ -430,7 +456,7 @@ function HomePage() {
                     <div className="site-result-body">
                       <div className="result-diagnostic"><span>{result.message}</span><a href={result.searchUrl}>打开原站搜索 ↗</a></div>
                       <div className="trace-probe">
-                        <button className="text-button" type="button" onClick={() => void testCloudflareTrace(result.id)} disabled={!searchResponse.diagnosticRunId || traceProbeBusySiteId !== null}>
+                        <button className="text-button" type="button" onClick={() => void testCloudflareTrace(result.id)} disabled={!searchResponse?.diagnosticRunId || traceProbeBusySiteId !== null}>
                           {traceProbeBusySiteId === result.id ? "正在依次测试两条 trace 路径…" : "测试目标站双路径 trace 对照（额外请求）"}
                         </button>
                         {traceProbeResults[result.id] && (
@@ -473,6 +499,15 @@ function HomePage() {
                         </div>
                       )}
                     </div>
+                  </details>
+                ))}
+                {!searchResponse && (searchProgress?.pending ?? []).map((site) => (
+                  <details className="site-result status-pending" key={site.id}>
+                    <summary>
+                      <span className="result-site-name">{site.name}</span>
+                      <span className="status-pill status-pill-pending">查询中…</span>
+                      <span className="result-chevron">›</span>
+                    </summary>
                   </details>
                 ))}
               </div>

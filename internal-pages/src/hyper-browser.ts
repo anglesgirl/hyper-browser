@@ -24,7 +24,7 @@ type HistoryItem = {
   iconDataUrl?: string | null;
 };
 
-type CatalogSite = { id: string; name: string; homeUrl: string };
+type CatalogSite = { id: string; name: string; homeUrl: string; excludedFromUnifiedSearch?: boolean };
 type CatalogSearchItem = { title: string; url: string; coverUrl: string | null; code: string | null; tags: string[] };
 type CatalogSiteResult = {
   id: string;
@@ -33,6 +33,14 @@ type CatalogSiteResult = {
   status: "results" | "empty" | "action" | "unknown" | "failed";
   message: string;
   items: CatalogSearchItem[];
+};
+type CatalogSearchProgress = {
+  found: boolean;
+  done: boolean;
+  completedCount: number;
+  totalCount: number;
+  results: CatalogSiteResult[];
+  pending: { id: string; name: string }[];
 };
 type CatalogSearchResponse = {
   query: string;
@@ -212,6 +220,7 @@ type HyperBridgeMessageType =
   | "data.launcherLayout"
   | "catalog.sites"
   | "catalog.search"
+  | "catalog.searchProgress"
   | "catalog.diagnostics.export"
   | "catalog.diagnostics.traceProbe"
   | "catalog.rankings"
@@ -299,7 +308,8 @@ type HyperBrowserApi = {
   showDetectedMedia(): void;
   requestCatCatchState(): Promise<CatCatchState>;
   requestCatalogSites(): Promise<CatalogSite[]>;
-  searchCatalog(query: string): Promise<CatalogSearchResponse>;
+  searchCatalog(query: string, progressToken?: string): Promise<CatalogSearchResponse>;
+  requestCatalogSearchProgress(progressToken: string): Promise<CatalogSearchProgress>;
   exportCatalogDiagnostics(runId: string): Promise<BackupActionResult & { canceled?: boolean }>;
   probeCatalogCloudflareTrace(runId: string, siteId: string): Promise<CatalogTraceProbeResult>;
   requestSalesRankings(forceRefresh?: boolean): Promise<SalesRankingResponse>;
@@ -419,8 +429,11 @@ window.hyperBrowser = {
   requestCatalogSites() {
     return requestObject<{ sites?: CatalogSite[] }>("catalog.sites").then((result) => result.sites || []);
   },
-  searchCatalog(query) {
-    return requestObject<CatalogSearchResponse>("catalog.search", { query });
+  searchCatalog(query, progressToken = "") {
+    return requestObject<CatalogSearchResponse>("catalog.search", { query, progressToken });
+  },
+  requestCatalogSearchProgress(progressToken) {
+    return requestObject<CatalogSearchProgress>("catalog.searchProgress", { progressToken });
   },
   exportCatalogDiagnostics(runId) {
     return send("catalog.diagnostics.export", { runId })

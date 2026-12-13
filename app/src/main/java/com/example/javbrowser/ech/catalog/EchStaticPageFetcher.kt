@@ -75,7 +75,10 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
             .proxy(Proxy.NO_PROXY)
             .followRedirects(false)
             .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
+            // Walk the DoH address list on connect failure: one dead
+            // pinned IP must not burn the whole attempt (jable static
+            // fallback sat 19s on a single unconnectable address).
+            .retryOnConnectionFailure(true)
             .connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .readTimeout(READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .callTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -325,7 +328,7 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
         const val TRANSPORT_NAME = "conscrypt_ech"
         private const val MAX_BODY_BYTES = 2L * 1024 * 1024
         private const val MAX_REDIRECTS = 5
-        private const val CONNECT_TIMEOUT_MS = 8_000L
+        private const val CONNECT_TIMEOUT_MS = 4_000L
         private const val READ_TIMEOUT_MS = 12_000L
         private const val CALL_TIMEOUT_MS = 14_000L
         private const val RETRY_DELAY_MS = 700L

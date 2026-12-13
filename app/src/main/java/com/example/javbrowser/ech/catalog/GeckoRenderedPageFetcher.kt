@@ -11,9 +11,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
@@ -42,12 +42,36 @@ internal class GeckoRenderedPageFetcher(
     override suspend fun fetch(
         site: CatalogSearchSite,
         initialUrl: String
-    ): CatalogFetchOutcome = renderSlots.withPermit {
+    ): CatalogFetchOutcome {
+        // Queue wait used to be unbounded (outside the render timeout):
+        // slow renders held both slots and late sites starved into the
+        // 45s search deadline with no diagnostic stage (avjoy/whos on
+        // vc951555). Bound the wait; the caller then tries static.
+        val acquired = withTimeoutOrNull(RENDER_QUEUE_TIMEOUT_MS) {
+            renderSlots.acquire()
+            true
+        } == true
+        if (!acquired) return CatalogFetchOutcome.Skipped(
+            "动态渲染排队超过 ${RENDER_QUEUE_TIMEOUT_MS / 1000} 秒，已改走静态页面",
+            diagnosticStage = "render_queue",
+            diagnosticCode = "render_queue_timeout"
+        )
+        try {
+            return fetchWithSlot(site, initialUrl)
+        } finally {
+            renderSlots.release()
+        }
+    }
+
+    private suspend fun fetchWithSlot(
+        site: CatalogSearchSite,
+        initialUrl: String
+    ): CatalogFetchOutcome {
         if (!site.allows(initialUrl)) {
-            return@withPermit CatalogFetchOutcome.Rejected("动态渲染网址不在本站允许域名内")
+            return CatalogFetchOutcome.Rejected("动态渲染网址不在本站允许域名内")
         }
         if (!HyperBridge.isCatalogRendererHostAllowed(initialUrl)) {
-            return@withPermit CatalogFetchOutcome.Skipped(
+            return CatalogFetchOutcome.Skipped(
                 "新域名不在动态渲染扩展的精确权限清单中；为避免向未获准主机注入脚本，已跳过动态渲染",
                 diagnosticStage = "host_allowlist",
                 diagnosticCode = "renderer_host_not_allowed"
@@ -263,13 +287,14 @@ internal class GeckoRenderedPageFetcher(
     }
 
     private companion object {
-        const val MAX_CONCURRENT_RENDERERS = 2
+        const val MAX_CONCURRENT_RENDERERS = 3
         const val MAX_RENDERED_HTML_CHARS = 2_000_000
         const val MAX_RENDERED_BODY_BYTES = 2 * 1024 * 1024
-        const val RENDER_TIMEOUT_MS = 25_000L
+        const val RENDER_TIMEOUT_MS = 32_000L
+        const val RENDER_QUEUE_TIMEOUT_MS = 15_000L
         const val DOM_SETTLE_DELAY_MS = 1_000L
         const val SESSION_PORT_WAIT_MS = 8_000L
-        const val SNAPSHOT_WAIT_MS = 8_000L
+        const val SNAPSHOT_WAIT_MS = 12_000L
         const val SNAPSHOT_POLL_MS = 500L
         const val SESSION_PORT_RETRY_MS = 100L
         val renderSlots = Semaphore(MAX_CONCURRENT_RENDERERS)

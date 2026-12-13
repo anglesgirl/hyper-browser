@@ -161,7 +161,7 @@ object UnifiedCatalogSearch {
         CatalogSearchSite("jable", "Jable.TV", "jable.tv", { "https://jable.tv/search/${path(it)}/" },
             ".video-img-box a[href]", ".video-img-box", Regex("/videos/[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
         CatalogSearchSite("avjoy", "AvJoy", "avjoy.me", { "https://avjoy.me/search/videos/${path(it)}" },
-            ".content-row .content-info a[href]", ".content-row > .col-md-6.col-lg-4.col-xl-3", Regex("/videos?/(?:[0-9]+/)?[^/]+/?", RegexOption.IGNORE_CASE), preferRenderedTransport = true),
+            ".content-row .content-info a[href]", ".content-row > .col-md-6.col-lg-4.col-xl-3", Regex("/videos?/(?:[0-9]+/)?[^/]+/?", RegexOption.IGNORE_CASE)),
         CatalogSearchSite("pigav", "PigAV", "pigav.com", { "https://pigav.com/search?search=${query(it)}&searchTarget=local" },
             ".video-item a[href], .video a[href], .thumbnail a[href], a[href*='/w/'], a[href*='/video/'], a[href*='/videos/']", ".video-item, .video, .thumbnail",
             Regex("/(?:w|videos?)/[^/]+/?", RegexOption.IGNORE_CASE)),
@@ -195,7 +195,8 @@ object UnifiedCatalogSearch {
         val aliases = context?.let(CatalogSiteDomainStore::load).orEmpty()
         sites.forEach { original ->
             val site = original.withCurrentHost(aliases[original.domainKey])
-            put(JSONObject().put("id", site.id).put("name", site.name).put("homeUrl", site.homeUrl))
+            put(JSONObject().put("id", site.id).put("name", site.name).put("homeUrl", site.homeUrl)
+                .put("excludedFromUnifiedSearch", site.id in EXCLUDED_FROM_UNIFIED_SEARCH))
         }
     })
 
@@ -366,7 +367,12 @@ object UnifiedCatalogSearch {
         )
     }
 
-    suspend fun search(rawQuery: String, context: Context, runtime: GeckoRuntime): JSONObject {
+    suspend fun search(
+        rawQuery: String,
+        context: Context,
+        runtime: GeckoRuntime,
+        progressToken: String = ""
+    ): JSONObject {
         val executor = GeckoWebExecutor(runtime)
         val renderedPageFetcher = GeckoRenderedPageFetcher(context.applicationContext, runtime)
         val settings = BrowserProfileStore.loadBrowserSettings(context.applicationContext)
@@ -391,7 +397,8 @@ object UnifiedCatalogSearch {
             domainOverrides = CatalogSiteDomainStore.load(context.applicationContext),
             onDomainAliasVerified = { site, host ->
                 CatalogSiteDomainStore.remember(context.applicationContext, site, host)
-            }
+            },
+            progressToken = progressToken
         )
     }
 
@@ -403,7 +410,10 @@ object UnifiedCatalogSearch {
         buildMetadata: JSONObject = JSONObject(),
         domainOverrides: Map<String, String> = emptyMap(),
         onDomainAliasVerified: (CatalogSearchSite, String) -> Unit = { _, _ -> },
-        searchDeadlineMs: Long = SEARCH_DEADLINE_MS
+        searchDeadlineMs: Long = SEARCH_DEADLINE_MS,
+        progressToken: String = "",
+        onSiteResult: (CatalogSiteSearchResult) -> Unit = {},
+        siteTimeoutMs: Long = SITE_TIMEOUT_MS
     ): JSONObject {
         val startedAt = System.currentTimeMillis()
         val startedNanos = System.nanoTime()
@@ -413,8 +423,15 @@ object UnifiedCatalogSearch {
             val detectedCode = codeRegex.find(input)?.value?.let(::normalizeCode)
             val term = detectedCode ?: input
             var deadlineExpired = false
-            val results = coroutineScope {
-                val activeSites = sites.map { site ->
+            // User decision 2026-12-13: AVToday (verification wall) and
+            // Whos.tv (content-bridge) are excluded from unified search
+            // only; site definitions stay for direct browsing/search.
+            val participatingSites = sites.filter { it.id !in EXCLUDED_FROM_UNIFIED_SEARCH }
+            CatalogSearchProgress.begin(progressToken, participatingSites)
+            val siteStages = ConcurrentHashMap<String, String>()
+            val results = try {
+            coroutineScope {
+                val activeSites = participatingSites.map { site ->
                     val alias = domainOverrides[site.domainKey]?.takeIf { candidate ->
                         site.allows("https://$candidate/") || site.redirectAlias("https://$candidate/") == candidate
                     }
@@ -424,16 +441,23 @@ object UnifiedCatalogSearch {
                 val semaphore = Semaphore(MAX_CONCURRENT_SITE_SEARCHES)
                 val jobs = activeSites.map { site ->
                     async(Dispatchers.IO) {
+                        siteStages[site.id] = "queued"
                         val result = try {
                             semaphore.withPermit {
-                                searchSite(
-                                    site,
-                                    term,
-                                    detectedCode,
-                                    pageFetcher,
-                                    renderedPageFetcher,
-                                    onDomainAliasVerified
-                                )
+                                // Per-site budget: one hung site must not
+                                // eat the whole 45s deadline in silence;
+                                // the stage tracker says where it stuck.
+                                withTimeoutOrNull(siteTimeoutMs) {
+                                    searchSite(
+                                        site,
+                                        term,
+                                        detectedCode,
+                                        pageFetcher,
+                                        renderedPageFetcher,
+                                        onDomainAliasVerified,
+                                        onStage = { stage -> siteStages[site.id] = stage }
+                                    )
+                                } ?: siteTimeoutResult(site, term, siteStages[site.id], siteTimeoutMs)
                             }
                         } catch (error: CancellationException) {
                             throw error
@@ -448,6 +472,8 @@ object UnifiedCatalogSearch {
                             )
                         }
                         completed[site.id] = result
+                        CatalogSearchProgress.record(progressToken, result)
+                        runCatching { onSiteResult(result) }
                     }
                 }
                 val completedNormally = withTimeoutOrNull(searchDeadlineMs) {
@@ -460,8 +486,12 @@ object UnifiedCatalogSearch {
                     jobs.joinAll()
                 }
                 activeSites.map { site ->
-                    completed[site.id] ?: timedOutSiteResult(site, term, searchDeadlineMs)
+                    completed[site.id]
+                        ?: timedOutSiteResult(site, term, searchDeadlineMs, siteStages[site.id])
                 }
+            }
+            } finally {
+                CatalogSearchProgress.finish(progressToken)
             }
             val mode = if (detectedCode == null) "keyword" else "code"
             val runId = UUID.randomUUID().toString()
@@ -487,6 +517,14 @@ object UnifiedCatalogSearch {
                 .put("siteConcurrencyLimit", MAX_CONCURRENT_SITE_SEARCHES)
                 .put("deadlineExpired", deadlineExpired)
                 .put("statusSummary", statusSummary)
+                .put("excludedSites", JSONArray().apply {
+                    sites.filter { it.id in EXCLUDED_FROM_UNIFIED_SEARCH }.forEach { site ->
+                        put(JSONObject()
+                            .put("siteId", site.id)
+                            .put("siteName", site.name)
+                            .put("reason", "excluded_from_unified_search_by_user_decision"))
+                    }
+                })
                 .put("sites", JSONArray().apply {
                     results.forEach { result -> put(result.diagnostics ?: JSONObject()) }
                 })
@@ -504,7 +542,8 @@ object UnifiedCatalogSearch {
     private fun timedOutSiteResult(
         site: CatalogSearchSite,
         term: String,
-        searchDeadlineMs: Long
+        searchDeadlineMs: Long,
+        stage: String? = null
     ): CatalogSiteSearchResult {
         val url = site.searchUrlFor(term)
         val trace = CatalogSiteDiagnosticTrace(site, term, url)
@@ -513,7 +552,9 @@ object UnifiedCatalogSearch {
             outcome = "deadline",
             durationMs = searchDeadlineMs,
             requestedUrl = url,
-            message = SEARCH_DEADLINE_MESSAGE
+            message = SEARCH_DEADLINE_MESSAGE,
+            diagnosticStage = stage ?: "unknown",
+            diagnosticCode = "search_deadline"
         )
         return CatalogSiteSearchResult(
             site.id,
@@ -523,6 +564,30 @@ object UnifiedCatalogSearch {
             SEARCH_DEADLINE_MESSAGE,
             emptyList(),
             trace.finish("unknown")
+        )
+    }
+
+    private fun siteTimeoutResult(
+        site: CatalogSearchSite,
+        term: String,
+        stage: String?,
+        siteTimeoutMs: Long = SITE_TIMEOUT_MS
+    ): CatalogSiteSearchResult {
+        val url = site.searchUrlFor(term)
+        val trace = CatalogSiteDiagnosticTrace(site, term, url)
+        val message = "本站搜索超过 ${siteTimeoutMs / 1000} 秒上限" +
+            (stage?.let { "（卡在 $it 阶段）" } ?: "") + "，已停止本站并保留其他站点结果"
+        trace.recordFetch(
+            phase = "search",
+            outcome = "deadline",
+            durationMs = siteTimeoutMs,
+            requestedUrl = url,
+            message = message,
+            diagnosticStage = stage ?: "unknown",
+            diagnosticCode = "site_timeout"
+        )
+        return CatalogSiteSearchResult(
+            site.id, site.name, url, "unknown", message, emptyList(), trace.finish("unknown")
         )
     }
 
@@ -580,7 +645,8 @@ object UnifiedCatalogSearch {
         exactCode: String?,
         pageFetcher: CatalogPageFetcher,
         renderedPageFetcher: CatalogPageFetcher?,
-        onDomainAliasVerified: (CatalogSearchSite, String) -> Unit
+        onDomainAliasVerified: (CatalogSearchSite, String) -> Unit,
+        onStage: (String) -> Unit = {}
     ): CatalogSiteSearchResult {
         val url = site.searchUrlFor(term)
         val trace = CatalogSiteDiagnosticTrace(site, term, url)
@@ -605,6 +671,7 @@ object UnifiedCatalogSearch {
             renderedPageFetcher != null
         var staticNetworkFailure: String? = null
         val staticFetchStartedAt = System.nanoTime()
+        onStage(if (preferRenderedTransport) "rendered" else "static")
         val fetched = if (preferRenderedTransport) {
             val skipped = CatalogFetchOutcome.Skipped("此站点优先使用 GeckoSession 浏览器请求路径")
             trace.recordFetch(
@@ -891,6 +958,7 @@ object UnifiedCatalogSearch {
             )
             return outcome
         }
+        onStage("rendered")
         var rendered = fetchRenderedAttempt("rendered")
         if (site.id == "jable" && isGeckoNetworkReset((rendered as? CatalogFetchOutcome.Rejected)?.error)) {
             delay(JABLE_RESET_RETRY_DELAY_MS)
@@ -943,6 +1011,7 @@ object UnifiedCatalogSearch {
             // Upstream tries the static page first and rendering as fallback;
             // a bridge/transport failure must not discard a parseable static
             // page (7MMTV/AvJoy search HTML carries the cards server-side).
+            onStage("static_fallback")
             val fallbackStartedAt = System.nanoTime()
             val staticOutcome = try {
                 pageFetcher.fetch(site, url)
@@ -1342,7 +1411,7 @@ object UnifiedCatalogSearch {
         return markers.any { evidence.contains(it, ignoreCase = true) }
     }
 
-    private fun CatalogSiteSearchResult.toJson() = JSONObject()
+    internal fun CatalogSiteSearchResult.toJson() = JSONObject()
         .put("id", id).put("name", name).put("searchUrl", searchUrl)
         .put("status", status).put("message", message)
         .put("items", JSONArray().apply {
@@ -1369,7 +1438,12 @@ object UnifiedCatalogSearch {
         return output.toByteArray().toString(Charsets.UTF_8)
     }
 
-    internal const val MAX_CONCURRENT_SITE_SEARCHES = 4
+    // Static ECH sites finish in seconds; rendered sites queue on the
+    // render-slot semaphore inside their site permit, so a low site
+    // cap starved late sites into the deadline (avjoy/whos, vc951555).
+    internal const val MAX_CONCURRENT_SITE_SEARCHES = 8
+    internal const val SITE_TIMEOUT_MS = 40_000L
+    internal val EXCLUDED_FROM_UNIFIED_SEARCH = setOf("avtoday", "whos")
     internal const val SEARCH_DEADLINE_MS = 45_000L
     private const val SEARCH_DEADLINE_MESSAGE = "综合搜索达到 45 秒上限，已取消本站未完成请求并返回其他已完成站点结果"
     private const val MAX_BODY_BYTES = 2L * 1024 * 1024

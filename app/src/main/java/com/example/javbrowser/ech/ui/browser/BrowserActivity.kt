@@ -65,6 +65,7 @@ import com.example.javbrowser.ech.browser.mergeMediaCandidate
 import com.example.javbrowser.ech.browser.FaviconRepository
 import com.example.javbrowser.ech.catalog.CatalogDiagnosticStore
 import com.example.javbrowser.ech.catalog.SalesRankingRepository
+import com.example.javbrowser.ech.catalog.CatalogSearchProgress
 import com.example.javbrowser.ech.catalog.UnifiedCatalogSearch
 import com.example.javbrowser.ech.backup.BrowserBackupManager
 import com.example.javbrowser.ech.backup.BrowserBackupImportPreview
@@ -826,7 +827,8 @@ private fun BrowserScreen(
                         okData(UnifiedCatalogSearch.search(
                             payload.optString("query"),
                             context,
-                            GeckoRuntimeProvider.get(context)
+                            GeckoRuntimeProvider.get(context),
+                            payload.optString("progressToken")
                         ))
                     }.getOrElse { throwable ->
                         JSONObject().put("ok", false).put("error", throwable.message ?: "搜索失败，请稍后重试")
@@ -835,6 +837,8 @@ private fun BrowserScreen(
                 }
                 return result
             }
+            "catalog.searchProgress" ->
+                okData(CatalogSearchProgress.snapshot(payload.optString("progressToken")))
             "catalog.diagnostics.export" -> {
                 val runId = payload.optString("runId").trim()
                 if (runId.isBlank() || CatalogDiagnosticStore.get(runId) == null) {

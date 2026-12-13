@@ -82,7 +82,7 @@ class UnifiedCatalogSearchTest {
     }
 
     @Test
-    fun avjoyWhosAndAvpleExtractPerItemCardFieldsAndReportFieldCounts() = runBlocking {
+    fun avjoyAndAvpleExtractPerItemCardFieldsAndReportFieldCounts() = runBlocking {
         val response = UnifiedCatalogSearch.search(
             "catalog sample",
             CatalogPageFetcher { site, url ->
@@ -127,7 +127,7 @@ class UnifiedCatalogSearchTest {
             .map { response.getJSONArray("results").getJSONObject(it) }
             .first { it.getString("id") == id }
 
-        for (siteId in listOf("avjoy", "whos", "avple")) {
+        for (siteId in listOf("avjoy", "avple")) {
             val siteResult = resultFor(siteId)
             assertEquals(siteId, "results", siteResult.getString("status"))
             assertEquals(siteId, 2, siteResult.getJSONArray("items").length())
@@ -243,15 +243,17 @@ class UnifiedCatalogSearchTest {
             }
         )
 
-        assertEquals(UnifiedCatalogSearch.sites.size, fetchedSites.size)
+        val participating = UnifiedCatalogSearch.sites
+            .filter { it.id !in UnifiedCatalogSearch.EXCLUDED_FROM_UNIFIED_SEARCH }
+        assertEquals(participating.size, fetchedSites.size)
         assertEquals(0, traceRequests.get())
-        assertEquals(UnifiedCatalogSearch.sites.size, response.getJSONArray("results").length())
+        assertEquals(participating.size, response.getJSONArray("results").length())
         assertEquals("FC2-PPV-12345", response.getString("normalizedQuery"))
         assertEquals("code", response.getString("mode"))
     }
 
     @Test
-    fun searchNeverExceedsFourConcurrentSiteFetches() = runBlocking {
+    fun searchNeverExceedsConcurrentSiteFetchLimit() = runBlocking {
         val active = AtomicInteger(0)
         val maximum = AtomicInteger(0)
         UnifiedCatalogSearch.search(
@@ -296,14 +298,16 @@ class UnifiedCatalogSearchTest {
         val jable = (0 until results.length())
             .map { results.getJSONObject(it) }
             .first { it.getString("id") == "jable" }
-        assertEquals(UnifiedCatalogSearch.sites.size, results.length())
+        val participating = UnifiedCatalogSearch.sites
+            .filter { it.id !in UnifiedCatalogSearch.EXCLUDED_FROM_UNIFIED_SEARCH }
+        assertEquals(participating.size, results.length())
         assertEquals("empty", jable.getString("status"))
-        assertEquals(UnifiedCatalogSearch.sites.size - 1, response.getInt("timedOutSites"))
+        assertEquals(participating.size - 1, response.getInt("timedOutSites"))
         assertTrue(cancelled.get() > 0)
         val timedOut = (0 until results.length())
             .map { results.getJSONObject(it) }
             .filter { it.getString("message").contains("45 秒上限") }
-        assertEquals(UnifiedCatalogSearch.sites.size - 1, timedOut.size)
+        assertEquals(participating.size - 1, timedOut.size)
 
         val report = org.json.JSONObject(CatalogDiagnosticStore.get(response.getString("diagnosticRunId"))!!)
         assertTrue(report.getBoolean("deadlineExpired"))
@@ -660,11 +664,14 @@ class UnifiedCatalogSearchTest {
     }
 
     @Test
-    fun evidenceBackedSitesPreferGeckoSessionIncluding7mmTv() = runBlocking {
+    fun evidenceBackedSitesPreferGeckoSessionAndExcludedSitesSkipUnifiedSearch() = runBlocking {
         val staticSites = Collections.synchronizedSet(mutableSetOf<String>())
         val renderedSites = Collections.synchronizedSet(mutableSetOf<String>())
+        // avjoy moved to static-first (server-side cards proven; rendered
+        // fallback remains). avtoday/whos are excluded from unified
+        // search by user decision and must not be fetched at all.
         val expectedRenderedFirstSites = setOf(
-            "missav", "jable", "avjoy", "avtoday", "whos", "javday", "javrate", "7mmtv"
+            "missav", "jable", "javday", "javrate", "7mmtv"
         )
         val response = UnifiedCatalogSearch.search(
             "jk",
@@ -684,9 +691,7 @@ class UnifiedCatalogSearchTest {
             CatalogPageFetcher { site, url ->
                 assertTrue(site.allows(url))
                 renderedSites += site.id
-                if (site.id == "avtoday") {
-                    CatalogFetchOutcome.Page(null, url, "<html><title>Just a moment...</title><body>Just a moment...</body></html>")
-                } else if (site.id == "7mmtv") {
+                if (site.id == "7mmtv") {
                     CatalogFetchOutcome.Page(
                         null,
                         url,
@@ -699,17 +704,17 @@ class UnifiedCatalogSearchTest {
         )
 
         assertEquals(expectedRenderedFirstSites, renderedSites)
-        assertEquals(UnifiedCatalogSearch.sites.map { it.id }.toSet() - expectedRenderedFirstSites, staticSites)
+        val participatingIds = UnifiedCatalogSearch.sites.map { it.id }.toSet() -
+            UnifiedCatalogSearch.EXCLUDED_FROM_UNIFIED_SEARCH
+        assertEquals(participatingIds - expectedRenderedFirstSites, staticSites)
         val results = response.getJSONArray("results")
         val sevenMm = (0 until results.length())
             .map { results.getJSONObject(it) }
             .first { it.getString("id") == "7mmtv" }
-        val avToday = (0 until results.length())
-            .map { results.getJSONObject(it) }
-            .first { it.getString("id") == "avtoday" }
         assertEquals("results", sevenMm.getString("status"))
         assertEquals(1, sevenMm.getJSONArray("items").length())
-        assertEquals("action", avToday.getString("status"))
+        val resultIds = (0 until results.length()).map { results.getJSONObject(it).getString("id") }
+        assertTrue("avtoday" !in resultIds && "whos" !in resultIds)
 
         val report = org.json.JSONObject(CatalogDiagnosticStore.get(response.getString("diagnosticRunId"))!!)
         val sites = report.getJSONArray("sites")
@@ -721,6 +726,9 @@ class UnifiedCatalogSearchTest {
         assertEquals("static", sevenMmFetches.getJSONObject(0).getString("phase"))
         assertEquals("skipped", sevenMmFetches.getJSONObject(0).getString("outcome"))
         assertEquals("rendered", sevenMmFetches.getJSONObject(1).getString("phase"))
+        val excluded = report.getJSONArray("excludedSites")
+        val excludedIds = (0 until excluded.length()).map { excluded.getJSONObject(it).getString("siteId") }
+        assertEquals(setOf("avtoday", "whos"), excludedIds.toSet())
         val missavDiagnostics = (0 until sites.length())
             .map { sites.getJSONObject(it) }
             .first { it.getString("siteId") == "missav" }
@@ -1052,5 +1060,76 @@ class UnifiedCatalogSearchTest {
         assertEquals("blocked", UnifiedCatalogSearch.catalogSnapshotSignature(
             javday, "<html><title>Just a moment...</title><body>Checking your browser</body></html>",
             "https://javday.app/search/wd/sample/"))
+    }
+
+    @Test
+    fun siteResultsStreamIncrementallyAndProgressSnapshotTracksPending() = runBlocking {
+        val streamed = Collections.synchronizedList(mutableListOf<String>())
+        val token = "test-progress-token"
+        val response = UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { site, url ->
+                if (site.id == "javhd") delay(300)
+                CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+            },
+            progressToken = token,
+            onSiteResult = { result ->
+                streamed += result.id
+                if (result.id == "pigav") {
+                    // Fast sites must be visible before the slow one lands.
+                    val snapshot = CatalogSearchProgress.snapshot(token)
+                    assertTrue(snapshot.getBoolean("found"))
+                    assertTrue(snapshot.getInt("completedCount") >= 1)
+                    assertEquals(12, snapshot.getInt("totalCount"))
+                    val pendingIds = (0 until snapshot.getJSONArray("pending").length())
+                        .map { snapshot.getJSONArray("pending").getJSONObject(it).getString("id") }
+                    assertTrue("avtoday" !in pendingIds && "whos" !in pendingIds)
+                }
+            }
+        )
+        assertEquals(12, streamed.size)
+        assertEquals(12, response.getJSONArray("results").length())
+        val done = CatalogSearchProgress.snapshot(token)
+        assertTrue(done.getBoolean("done"))
+        assertEquals(12, done.getInt("completedCount"))
+        assertEquals(0, done.getJSONArray("pending").length())
+        // Final order stays fixed site order regardless of completion order.
+        val resultIds = (0 until response.getJSONArray("results").length())
+            .map { response.getJSONArray("results").getJSONObject(it).getString("id") }
+        assertEquals(
+            UnifiedCatalogSearch.sites.map { it.id }
+                .filter { it !in UnifiedCatalogSearch.EXCLUDED_FROM_UNIFIED_SEARCH },
+            resultIds
+        )
+    }
+
+    @Test
+    fun perSiteTimeoutReportsStuckStageInsteadOfEatingDeadline() = runBlocking {
+        val response = UnifiedCatalogSearch.search(
+            "jk",
+            CatalogPageFetcher { site, url ->
+                if (site.id == "pigav") {
+                    delay(2_000)
+                    CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+                } else {
+                    CatalogFetchOutcome.Page(200, url, "<div class='no-results'>No results found</div>")
+                }
+            },
+            siteTimeoutMs = 250
+        )
+        val results = response.getJSONArray("results")
+        val pigAv = (0 until results.length())
+            .map { results.getJSONObject(it) }
+            .first { it.getString("id") == "pigav" }
+        assertEquals("unknown", pigAv.getString("status"))
+        assertTrue(pigAv.getString("message").contains("static"))
+        val report = org.json.JSONObject(CatalogDiagnosticStore.get(response.getString("diagnosticRunId"))!!)
+        val sites = report.getJSONArray("sites")
+        val pigAvDiagnostics = (0 until sites.length())
+            .map { sites.getJSONObject(it) }
+            .first { it.getString("siteId") == "pigav" }
+        val fetch = pigAvDiagnostics.getJSONArray("fetches").getJSONObject(0)
+        assertEquals("site_timeout", fetch.getString("diagnosticCode"))
+        assertEquals("static", fetch.getString("diagnosticStage"))
     }
 }

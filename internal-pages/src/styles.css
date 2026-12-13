@@ -101,6 +101,7 @@ a { color: inherit; }
 .status-pill-action { background: #46331f; color: #f0c995; }
 .status-pill-unknown { background: #393126; color: #e5c285; }
 .status-pill-failed { background: #44292a; color: #efaaa5; }
+.status-pill-pending { background: #26313d; color: #9fc3e8; }
 .result-chevron { color: #9c8ca9; font-size: 20px; transition: transform .15s; }
 details[open] > summary .result-chevron { transform: rotate(90deg); }
 .site-result-body, .ranking-source-body { padding: 0 11px 11px; }
