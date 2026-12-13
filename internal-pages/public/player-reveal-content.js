@@ -12,11 +12,29 @@
   const MIN_PLAYER_HEIGHT = 100;
   const AD_HINT = /(?:^|[-_\s])(?:ad|ads|advert|banner|popup|popunder|overlay|mask|modal|interstitial|promo|sponsor|vast|preroll)(?:$|[-_\s])/i;
   const PLAYER_HINT = /(?:player|embed|video|stream|watch)/i;
+  const SEVEN_MMTV_HOST = "7mmtv.sx";
+  const SEVEN_MMTV_TOS_SELECTOR = ".mvspan_2_s_k_i_p_row";
   let checking = false;
   let scheduled = 0;
 
   function rectOf(el) {
     try { return el.getBoundingClientRect(); } catch { return null; }
+  }
+
+  function isSiteTosUi(el) {
+    return location.hostname === SEVEN_MMTV_HOST &&
+      !!el.closest(SEVEN_MMTV_TOS_SELECTOR);
+  }
+
+  // 7MMTV creates its player-consent control in this row, which its bundled
+  // cosmetic filter hides. Restore only that row; leave request blocking intact.
+  function preserveSiteTos() {
+    if (location.hostname !== SEVEN_MMTV_HOST) return;
+    document.querySelectorAll(SEVEN_MMTV_TOS_SELECTOR).forEach((row) => {
+      row.style.setProperty("display", "block", "important");
+      row.style.setProperty("visibility", "visible", "important");
+      row.style.setProperty("pointer-events", "auto", "important");
+    });
   }
 
   function isLargeEnough(rect) {
@@ -78,6 +96,7 @@
   function isAdOrMaskLayer(el, player, playerRect) {
     if (!el || el === player || el.contains(player) || player.contains(el)) return false;
     if (el === document.documentElement || el === document.body) return false;
+    if (isSiteTosUi(el)) return false;
     if (el.querySelector && el.querySelector("video")) return false;
     const layerRect = rectOf(el);
     if (!coversPlayer(layerRect, playerRect)) return false;
@@ -163,6 +182,7 @@
     if (checking) return;
     checking = true;
     try {
+      preserveSiteTos();
       findPlayers().forEach((player) => revealPlayer(player));
     } catch { /* never break the page */ } finally {
       checking = false;
