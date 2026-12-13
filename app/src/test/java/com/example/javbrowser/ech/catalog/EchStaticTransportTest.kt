@@ -292,4 +292,26 @@ class EchStaticTransportTest {
             SocketTimeoutException("failed to connect to avjoy.me/104.18.10.118 (port 443) after 4000ms")))
         assertTrue(fetcher.isRetryableStaticFailure(java.io.IOException("reset")))
     }
+
+    @Test
+    fun staticBudgetCountsDownAndClampsAtZero() {
+        // vc952248: per-call timeouts alone let static fetches run
+        // 11.7–23.6s (DoH + redirects outside the call cap).
+        assertEquals(10_000L, EchStaticPageFetcher.TOTAL_BUDGET_MS)
+        assertEquals(4_000L, EchStaticPageFetcher.remainingStaticBudgetMs(10_000L, 6_000L))
+        assertEquals(0L, EchStaticPageFetcher.remainingStaticBudgetMs(10_000L, 12_000L))
+    }
+
+    @Test
+    fun onlyPortTimeoutEarnsRenderedBridgeRetry() {
+        // vc952248: avjoy/javhd/supjav rendered fallback died on a
+        // never-connected content-script port; other outcomes must
+        // not burn a second render.
+        assertTrue(GeckoRenderedPageFetcher.shouldRetryBridge(
+            CatalogFetchOutcome.Skipped("x", "content_bridge", "catalog_port_timeout")))
+        assertFalse(GeckoRenderedPageFetcher.shouldRetryBridge(
+            CatalogFetchOutcome.Skipped("x", "render_queue", "render_queue_timeout")))
+        assertFalse(GeckoRenderedPageFetcher.shouldRetryBridge(
+            CatalogFetchOutcome.Page(200, "https://avple.tv/search", "<html/>")))
+    }
 }

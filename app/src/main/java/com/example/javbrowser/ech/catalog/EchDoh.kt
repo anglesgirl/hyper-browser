@@ -140,6 +140,12 @@ object EchDoh {
     private val BOOTSTRAP_ADDRS: List<InetAddress> =
         BOOTSTRAP_IPS.map { InetAddress.getByName(it) }
 
+    // Concurrent DoH chains (HTTPS/A/AAAA) per resolve; daemon
+    // threads so a stuck query never holds the process.
+    private val dohQueryPool = java.util.concurrent.Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "ech-doh-query").apply { isDaemon = true }
+    }
+
     private val dohClient = OkHttpClient.Builder()
         .protocols(listOf(Protocol.HTTP_1_1)) // co3: H2 misbehaves on flaky networks
         .proxy(Proxy.NO_PROXY) // DoH must never go through a proxy (2026-09-22 lesson)
@@ -478,28 +484,49 @@ object EchDoh {
     }
 
     private fun resolveFromEndpoint(endpoint: DohEndpoint, host: String): Pair<HostRecords, Long> {
-        var minTtl = 300L
-        var dohOk = false
-        // HTTPS chain via the shared helper: ServiceMode records carry
-        // the ech param directly; a plain CNAME points at the next name.
-        val https = echFromEndpoint(endpoint, host)
-        val ech = https.ech
-        minTtl = minOf(minTtl, https.minTtl)
-        dohOk = dohOk || https.dohOk
-        // Address chains (A and AAAA are independent CNAME chains).
-        val collected = mutableListOf<InetAddress>()
-        for (qtype in intArrayOf(TYPE_A, TYPE_AAAA)) {
-            var addrName = host
-            for (hop in 0..MAX_CHAIN_HOPS) {
-                val ans = queryJson(endpoint, addrName, qtype) ?: break
-                dohOk = true
-                minTtl = minOf(minTtl, ans.minTtl)
-                collected += ans.addresses
-                if (ans.addresses.isNotEmpty()) break
-                val next = ans.cnameTarget ?: break
-                if (next.equals(addrName, ignoreCase = true)) break
-                addrName = next
+        // HTTPS / A / AAAA chains are independent; run them
+        // concurrently. Sequentially they stacked outside the static
+        // fetch's call timeout (vc952248: static fetches 11.7–23.6s
+        // against a 10s call cap). Same failure semantics as before:
+        // any chain throwing fails the endpoint.
+        val httpsFuture = dohQueryPool.submit<HttpsResult> { echFromEndpoint(endpoint, host) }
+        val addressFutures = intArrayOf(TYPE_A, TYPE_AAAA).map { qtype ->
+            dohQueryPool.submit<Pair<List<InetAddress>, Pair<Long, Boolean>>> {
+                val found = mutableListOf<InetAddress>()
+                var chainMinTtl = 300L
+                var chainOk = false
+                var addrName = host
+                for (hop in 0..MAX_CHAIN_HOPS) {
+                    val ans = queryJson(endpoint, addrName, qtype) ?: break
+                    chainOk = true
+                    chainMinTtl = minOf(chainMinTtl, ans.minTtl)
+                    found += ans.addresses
+                    if (ans.addresses.isNotEmpty()) break
+                    val next = ans.cnameTarget ?: break
+                    if (next.equals(addrName, ignoreCase = true)) break
+                    addrName = next
+                }
+                found to (chainMinTtl to chainOk)
             }
+        }
+        val https = try {
+            httpsFuture.get()
+        } catch (error: java.util.concurrent.ExecutionException) {
+            throw error.cause ?: error
+        }
+        var minTtl = minOf(300L, https.minTtl)
+        var dohOk = https.dohOk
+        val ech = https.ech
+        val collected = mutableListOf<InetAddress>()
+        for (future in addressFutures) {
+            val (addresses, ttlAndOk) = try {
+                future.get()
+            } catch (error: java.util.concurrent.ExecutionException) {
+                throw error.cause ?: error
+            }
+            collected += addresses
+            minTtl = minOf(minTtl, ttlAndOk.first)
+            dohOk = dohOk || ttlAndOk.second
         }
         // IPv4 first: no happy-eyeballs racing, and many devices have no
         // working IPv6 route even when AAAA answers exist.

@@ -97,6 +97,13 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
 
     override suspend fun fetch(site: CatalogSearchSite, initialUrl: String): CatalogFetchOutcome =
         withContext(Dispatchers.IO) {
+            // Hard total budget for the whole static fetch — DoH
+            // resolution, retries and every redirect hop included.
+            // Per-call timeouts alone did not bound it: vc952248
+            // static fetches ran 11.7–23.6s (sequential DoH queries
+            // outside the call timeout, a fresh 10s call per
+            // redirect hop), starving the rendered fallback.
+            val deadlineMs = System.currentTimeMillis() + TOTAL_BUDGET_MS
             var currentUrl = initialUrl
             var redirectAlias: String? = null
             for (redirectCount in 0..MAX_REDIRECTS) {
@@ -107,7 +114,7 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
                 }
                 val host = currentUrl.toHttpUrlOrNull()?.host
                     ?: return@withContext CatalogFetchOutcome.Rejected("搜索网址无效")
-                val outcome = fetchOnceWithRetry(host, currentUrl, redirectCount, redirectAlias)
+                val outcome = fetchOnceWithRetry(host, currentUrl, redirectCount, redirectAlias, deadlineMs)
                 when (outcome) {
                     is CatalogFetchOutcome.Redirect -> {
                         if (redirectCount == MAX_REDIRECTS) {
@@ -141,13 +148,23 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
         host: String,
         url: String,
         redirectCount: Int,
-        redirectAlias: String?
+        redirectAlias: String?,
+        deadlineMs: Long
     ): CatalogFetchOutcome {
         var lastFailure: IOException? = null
         var lastObservation: CatalogTransportObservation? = null
         for (attempt in 0..1) {
+            if (remainingStaticBudgetMs(deadlineMs, System.currentTimeMillis()) < MIN_ATTEMPT_MS) {
+                throw CatalogEchException(
+                    diagnosticStage = "ech_handshake",
+                    diagnosticCode = "ech_timeout",
+                    message = "静态 ECH 请求超时（$host，总时长上限 ${TOTAL_BUDGET_MS / 1000} 秒）",
+                    cause = lastFailure,
+                    transportObservation = lastObservation
+                )
+            }
             try {
-                return executeEch(host, url, redirectCount, redirectAlias)
+                return executeEch(host, url, redirectCount, redirectAlias, deadlineMs)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: CatalogEchException) {
@@ -166,7 +183,10 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
                 // attempts) will hang again; retrying only doubles
                 // the wait before rendered fallback. Retry is for
                 // connect/handshake races and stale ECH config.
-                if (attempt == 0 && isRetryableStaticFailure(lastFailure)) {
+                if (attempt == 0 && isRetryableStaticFailure(lastFailure) &&
+                    remainingStaticBudgetMs(deadlineMs, System.currentTimeMillis()) >
+                    RETRY_DELAY_MS + MIN_ATTEMPT_MS
+                ) {
                     EchDoh.invalidate(host)
                     delay(RETRY_DELAY_MS)
                 } else {
@@ -196,7 +216,8 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
         host: String,
         url: String,
         redirectCount: Int,
-        redirectAlias: String?
+        redirectAlias: String?,
+        deadlineMs: Long
     ): CatalogFetchOutcome {
         fun observation(
             offered: Boolean,
@@ -263,8 +284,22 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
             .header("Accept", "text/html,application/xhtml+xml")
             .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
             .build()
+        // DoH resolution above already spent part of the total
+        // budget; the call itself only gets what is left.
+        val callBudgetMs = remainingStaticBudgetMs(deadlineMs, System.currentTimeMillis())
+        if (callBudgetMs < MIN_ATTEMPT_MS) {
+            throw CatalogEchException(
+                diagnosticStage = "ech_handshake",
+                diagnosticCode = "ech_timeout",
+                message = "静态 ECH 请求超时（$host，总时长上限 ${TOTAL_BUDGET_MS / 1000} 秒）",
+                transportObservation = observation(true, false, echConfig.size, records.echConfigSource, records.dohSource.ifBlank { null })
+            )
+        }
+        val boundedClient = httpClient.newBuilder()
+            .callTimeout(minOf(CALL_TIMEOUT_MS, callBudgetMs), TimeUnit.MILLISECONDS)
+            .build()
         try {
-        httpClient.newCall(request).execute().use { response ->
+        boundedClient.newCall(request).execute().use { response ->
             val location = response.header("Location")
             if (response.code in REDIRECT_CODES && !location.isNullOrBlank()) {
                 val destination = url.toHttpUrlOrNull()?.resolve(location)?.toString()
@@ -346,7 +381,13 @@ internal class EchStaticPageFetcher : CatalogPageFetcher {
         private const val CONNECT_TIMEOUT_MS = 4_000L
         private const val READ_TIMEOUT_MS = 8_000L
         private const val CALL_TIMEOUT_MS = 10_000L
+        /** Whole static fetch (DoH + retries + redirects) hard cap. */
+        internal const val TOTAL_BUDGET_MS = 10_000L
+        private const val MIN_ATTEMPT_MS = 1_500L
         private const val RETRY_DELAY_MS = 700L
+
+        internal fun remainingStaticBudgetMs(deadlineMs: Long, nowMs: Long): Long =
+            (deadlineMs - nowMs).coerceAtLeast(0L)
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)

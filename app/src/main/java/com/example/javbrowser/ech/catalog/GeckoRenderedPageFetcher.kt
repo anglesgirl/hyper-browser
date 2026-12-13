@@ -59,7 +59,15 @@ internal class GeckoRenderedPageFetcher(
             diagnosticCode = "render_queue_timeout"
         )
         try {
-            return fetchWithSlot(site, initialUrl)
+            val first = fetchWithSlot(site, initialUrl)
+            // Content-script port never connected (vc952248:
+            // avjoy/javhd/supjav rendered fallback all died here
+            // while other sites connected): one fresh-session retry
+            // — a challenge/interstitial document or a lost connect
+            // race must not discard the whole rendered path. The
+            // slot is held across the retry so concurrency stays
+            // bounded.
+            return if (shouldRetryBridge(first)) fetchWithSlot(site, initialUrl) else first
         } finally {
             renderSlots.release()
         }
@@ -135,13 +143,19 @@ internal class GeckoRenderedPageFetcher(
         var previousSignature: String? = null
         var previousHtmlHash: String? = null
         var identicalPolls = 0
+        // Host only, for diagnostics: a port timeout on a document
+        // that redirected outside the catalog allowlist (challenge
+        // interstitial) looks identical to a lost connect race
+        // without it.
+        var lastLocationHost: String? = null
 
         fun requestSnapshotWhenPortReady(deadline: Long) {
             if (finished.get()) return
             if (!HyperBridge.isCatalogSessionPortReady(session)) {
                 if (SystemClock.uptimeMillis() >= deadline - SNAPSHOT_WAIT_MS) {
                     finish(CatalogFetchOutcome.Skipped(
-                        "页面已加载，但等待 ${SESSION_PORT_WAIT_MS / 1000} 秒后仍未建立目录内容脚本原生消息通道",
+                        "页面已加载，但等待 ${SESSION_PORT_WAIT_MS / 1000} 秒后仍未建立目录内容脚本原生消息通道" +
+                            (lastLocationHost?.let { "（最终页面 $it）" } ?: ""),
                         diagnosticStage = "content_bridge",
                         diagnosticCode = "catalog_port_timeout"
                     ))
@@ -256,6 +270,16 @@ internal class GeckoRenderedPageFetcher(
                 ): GeckoResult<AllowOrDeny>? =
                     if (site.allows(request.uri)) null else GeckoResult.fromValue(AllowOrDeny.DENY)
 
+                override fun onLocationChange(
+                    session: GeckoSession,
+                    url: String?,
+                    perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+                    hasUserGesture: Boolean
+                ) {
+                    val host = url?.let { android.net.Uri.parse(it).host }?.lowercase()
+                    if (!host.isNullOrBlank()) lastLocationHost = host
+                }
+
                 override fun onNewSession(
                     session: GeckoSession,
                     uri: String
@@ -331,6 +355,11 @@ internal class GeckoRenderedPageFetcher(
          * [STABLE_IDENTICAL_POLLS] polls (~5s: settled shell, cards are
          * not coming), or the snapshot deadline is reached.
          */
+        /** Only a never-connected content-script port earns a fresh-session retry. */
+        internal fun shouldRetryBridge(outcome: CatalogFetchOutcome): Boolean =
+            outcome is CatalogFetchOutcome.Skipped &&
+                outcome.diagnosticCode == "catalog_port_timeout"
+
         internal fun snapshotShouldFinish(
             signature: String?,
             stableSignature: Boolean,
