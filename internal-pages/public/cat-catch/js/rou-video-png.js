@@ -162,9 +162,20 @@
         }).join("\n");
     }
 
+    function shouldPreprocessSegments(sourceUrl, preprocessingEnabled) {
+        if (preprocessingEnabled) return true;
+        try {
+            const url = new URL(sourceUrl);
+            return url.protocol === "https:" && url.hostname === "rou.video" && /^\/api\/hls\/[^/]+\/?$/.test(url.pathname);
+        } catch (_) {
+            return false;
+        }
+    }
+
     global.RouVideoPng = Object.freeze({
         decodeText,
         resolveManifestUris,
+        shouldPreprocessSegments,
         unwrap,
     });
 })(globalThis);

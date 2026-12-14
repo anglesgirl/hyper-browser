@@ -75,6 +75,13 @@ test("unwraps an uncompressed roUd media segment to the original TS bytes", asyn
     assert.deepEqual(Buffer.from(result.payload), transportStream);
 });
 
+test("always preprocesses rou.video HLS segments even when generic preprocessing is disabled", () => {
+    assert.equal(RouVideoPng.shouldPreprocessSegments("https://rou.video/api/hls/clip123", false), true);
+    assert.equal(RouVideoPng.shouldPreprocessSegments("https://rou.video/api/hls/clip123.ts?token=x", false), true);
+    assert.equal(RouVideoPng.shouldPreprocessSegments("https://example.com/api/hls/clip123.ts", false), false);
+    assert.equal(RouVideoPng.shouldPreprocessSegments("https://example.com/video.ts", true), true);
+});
+
 test("supports legacy media bytes appended after a valid PNG IEND", async () => {
     const appended = Buffer.from([0x47, 0x11, 0x22, 0x33]);
     const result = await RouVideoPng.unwrap(pngWrapped(null, 0, appended));
@@ -136,9 +143,10 @@ test("wires rou.video route detection, request context, and the shared decoder i
     assert.doesNotMatch(preview, /cookie:\s*data\.cookie/);
     assert.match(parser, /RouVideoPng\.resolveManifestUris\(text, response\.url \|\| sourceUrl\)/);
     assert.match(parser, /await RouVideoPng\.unwrap\(buffer\)/);
+    assert.match(parser, /RouVideoPng\.shouldPreprocessSegments\(_m3u8Url, preprocessingEnabled\)/);
     assert.match(parser, /fetchRouVideoResponse\(sourceUrl\)/);
     assert.match(parser, /const cookie = _data\?\.cookie/);
-    assert.match(parser, /url: "\|https:\/\/rou\.video\/api\/hls\/"/);
-    assert.match(parser, /updateSessionRules\(\{ removeRuleIds: \[ruleId\] \}\)/);
+    assert.match(parser, /url: "\|\|rou\.video\^"/);
+    assert.match(parser, /addEventListener\("pagehide", removeRouVideoCookieRule/);
     assert.match(html, /js\/rou-video-png\.js/);
 });

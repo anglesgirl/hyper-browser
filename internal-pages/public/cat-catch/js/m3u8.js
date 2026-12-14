@@ -76,6 +76,15 @@ const hls = new Hls({
 });  // hls.js 对象
 let _rouVideoDisplayUrl = null;
 let _rouVideoManifestBlobUrl = null;
+let _rouVideoCookieRuleId = null;
+
+function removeRouVideoCookieRule() {
+    if (!_rouVideoCookieRuleId || !chrome.declarativeNetRequest) return;
+    chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [_rouVideoCookieRuleId] });
+    _rouVideoCookieRuleId = null;
+}
+
+window.addEventListener("pagehide", removeRouVideoCookieRule, { once: true });
 
 function isRouVideoHlsEndpoint(rawUrl) {
     try {
@@ -127,15 +136,12 @@ async function fetchRouVideoResponse(sourceUrl) {
     const ruleId = getRuleId(requestId);
     await new Promise(resolve => setHeaders({
         requestId,
-        url: "|https://rou.video/api/hls/",
+        url: "||rou.video^",
         requestHeaders: {},
         cookie,
     }, resolve, currentTabId));
-    try {
-        return await fetch(sourceUrl);
-    } finally {
-        chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [ruleId] });
-    }
+    _rouVideoCookieRuleId = ruleId;
+    return fetch(sourceUrl);
 }
 
 const _fragments = []; // 储存切片对象
@@ -1647,13 +1653,15 @@ async function downloadNew(start = 0, end = _fragments.length) {
     // 储存切片所需 DOM 提高性能
     const itemDOM = new Map();
 
-    // 数据预处理：解开 rou.video roUd 容器，并兼容尾随数据 PNG/JPEG。
-    document.querySelector("#dataPreprocessing").checked && down.use(async function (buffer, fragment) {
+    // rou.video 的切片始终解开 roUd 容器；其他站点仍遵循原有预处理选项。
+    const preprocessingEnabled = document.querySelector("#dataPreprocessing").checked;
+    if (RouVideoPng.shouldPreprocessSegments(_m3u8Url, preprocessingEnabled)) down.use(async function (buffer, fragment) {
         const rouVideoPayload = await RouVideoPng.unwrap(buffer);
         if (rouVideoPayload) {
             const payload = rouVideoPayload.payload;
             return payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength);
         }
+        if (!preprocessingEnabled) return buffer;
 
         const view = new Uint8Array(buffer);
         const len = view.length;
