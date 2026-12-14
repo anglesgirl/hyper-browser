@@ -277,7 +277,7 @@ jobs:
           PY
 
       - name: Build debug APK
-        run: ./gradlew :app:assembleDebug --console=plain
+        run: ./gradlew :app:assembleDebug -PcompressJniLibs=true --console=plain
 
       - name: Sign push APK with configured Android key
         if: github.event_name == 'push'
@@ -313,6 +313,31 @@ jobs:
           grep -Fq 'SHA-256 digest: 40903ef9838454743a5a6d1d232bcb3256d6259fe7bf43fddb491053d8e5950e' <<< "$signing_info"
           mv "$signed_apk" "$apk"
           echo "Push APK signed with the configured shared Android certificate."
+
+      - name: Verify compressed native libraries and report APK size
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import zipfile
+          from pathlib import Path
+
+          apk = next(Path("app/build/outputs/apk/debug").glob("*.apk"))
+          with zipfile.ZipFile(apk) as archive:
+              native_libs = [
+                  entry for entry in archive.infolist()
+                  if entry.filename.startswith("lib/arm64-v8a/") and entry.filename.endswith(".so")
+              ]
+              assert native_libs, "APK contains no arm64-v8a native libraries"
+              compressed_libs = [entry for entry in native_libs if entry.compress_type == zipfile.ZIP_DEFLATED]
+              libxul = next((entry for entry in native_libs if entry.filename.endswith("/libxul.so")), None)
+              assert libxul is not None and libxul.compress_type == zipfile.ZIP_DEFLATED, (
+                  "GeckoView libxul.so is not compressed"
+              )
+              print(f"Compressed native libraries: {len(compressed_libs)}/{len(native_libs)}")
+              print(f"libxul.so in APK: {libxul.compress_size} bytes (from {libxul.file_size} bytes)")
+          print(f"Final debug APK: {apk.stat().st_size} bytes")
+          PY
 
       - name: Verify bundled Cat Catch and uBlock Origin assets in APK
         shell: bash

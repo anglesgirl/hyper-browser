@@ -16,6 +16,7 @@ fun buildConfigString(value: String): String =
     "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 val diagnosticGitCommitSha = System.getenv("GITHUB_SHA").orEmpty().ifBlank { "unknown" }
 val diagnosticGithubActionsRunId = System.getenv("GITHUB_RUN_ID").orEmpty().ifBlank { "unknown" }
+val compressJniLibs = providers.gradleProperty("compressJniLibs").orNull?.toBoolean() ?: false
 
 android {
     namespace = "com.example.javbrowser.ech"
@@ -51,6 +52,12 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = compressJniLibs
+        }
     }
 
     androidResources {
